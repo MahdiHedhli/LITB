@@ -283,8 +283,18 @@ Valid growth creates more bounded pages; corrupt, duplicate, inconsistent, priva
 individually oversized records still fail closed. Temporary shards are disposable transport
 artifacts and are rebuilt from accepted submissions on each Pages deployment.
 
+The Pages bundle also holds `data/task-matrix.json`, a bounded file built from the accepted records in
+the same deployment step and never committed. It has one row per leaderboard entry with that entry's
+per-case outcomes and closed dimension groups, and no free text. The site uses it to show five task
+columns and the task, modality, context-window, quantization, and engine filters. The browser checks
+the file strictly and ties each row to its loaded entry by position, content hash, suite, validity,
+hardware category, and pass counts. If the file is missing, too large, invalid, or does not match, the
+site shows the standard board and one line saying the task view is unavailable. Opening `site/`
+locally shows the standard board, because the file exists only in a built bundle; see the
+[task view quickstart](../specs/007-task-dimension-leaderboard/quickstart.md).
+
 The public suite registry currently contains only `standard` / `1.0`; all five cases are text and
-carry capability metadata for future expansion. The only shipped facet is `all-cases-text`.
+carry capability metadata. The only ranked facet is `all-cases-text`.
 An inapplicable case records `not_applicable` as its outcome, route, and termination and is excluded
 from denominators. A whole-suite all-not-applicable result remains valid private evidence but cannot
 be published because every public candidate needs at least one scored case.
@@ -295,9 +305,11 @@ key dimension. Repeated records collapse to one cell only within the same facet,
 version, and configuration-key scope.
 The representative is chosen without score or speed: clean, nonquiescent, degraded-midrun, then
 legacy; newest month; then digest. Fixed validity counts/month ranges, performance distributions,
-Wilson rank bands, and a caution-only plausibility result keep that projection bounded. A documented
-but intentionally unused graduation policy requires at least 25 entries across five distinct model
-families before a facet earns a dedicated page. No capability view or score exists yet.
+Wilson rank bands, and a caution-only plausibility result keep that projection bounded. The task view
+adds outcomes and filters to this one board; it adds no per-task score, rank, or page. When one facet
+is selected, the site shows its progress toward the graduation policy: 25 clean entries across five
+registered model families. Reaching both numbers sets a label only. A dedicated page always needs a
+maintainer decision.
 
 The site displays schema `1.1` periods as an “as of” month and supports month filtering and recency
 sorting. These controls, like other browser filters and sorts, apply only to loaded rows until every

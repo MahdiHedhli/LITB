@@ -1,0 +1,338 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task-matrix.schema.json",
+  "title": "LITB task-by-dimension matrix",
+  "description": "A bounded Pages-only artifact derived from accepted records. It holds per-case categorical outcomes and closed dimension buckets for each leaderboard entry, and contains no free text.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "matrix_version",
+    "leaderboard",
+    "policies",
+    "suites",
+    "rows",
+    "facets"
+  ],
+  "properties": {
+    "matrix_version": {
+      "const": "1.0"
+    },
+    "leaderboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "facet_id",
+        "entry_count"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.1"
+        },
+        "facet_id": {
+          "const": "all-cases-text"
+        },
+        "entry_count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dimension_buckets",
+        "model_families",
+        "graduation",
+        "graduation_counting"
+      ],
+      "properties": {
+        "dimension_buckets": {
+          "const": "1.0"
+        },
+        "model_families": {
+          "const": "1.0"
+        },
+        "graduation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "minimum_entries",
+            "minimum_model_families"
+          ],
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "minimum_entries": {
+              "const": 25
+            },
+            "minimum_model_families": {
+              "const": 5
+            }
+          }
+        },
+        "graduation_counting": {
+          "const": "1.0"
+        }
+      }
+    },
+    "suites": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/suite"
+      }
+    },
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    },
+    "facets": {
+      "type": "array",
+      "minItems": 29,
+      "maxItems": 29,
+      "items": {
+        "$ref": "#/$defs/facet"
+      }
+    }
+  },
+  "$defs": {
+    "case_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "capability": {
+      "enum": [
+        "structured_output",
+        "coding",
+        "agent_tool_use",
+        "cyber_triage",
+        "safety_boundary"
+      ]
+    },
+    "modality": {
+      "enum": [
+        "text",
+        "vision"
+      ]
+    },
+    "outcome": {
+      "enum": [
+        "pass",
+        "semantic_only",
+        "format_only",
+        "fail",
+        "not_applicable"
+      ]
+    },
+    "validity": {
+      "enum": [
+        "clean",
+        "nonquiescent",
+        "degraded_midrun",
+        "legacy_unreported"
+      ]
+    },
+    "context_window": {
+      "enum": [
+        "at_most_8k",
+        "over_8k_to_32k",
+        "over_32k_to_128k",
+        "over_128k_to_256k",
+        "over_256k",
+        "unknown"
+      ]
+    },
+    "quantization": {
+      "enum": [
+        "2_bit_or_lower",
+        "3_bit",
+        "4_bit",
+        "5_bit",
+        "6_bit",
+        "8_bit",
+        "16_bit_or_higher",
+        "unknown"
+      ]
+    },
+    "runtime_engine": {
+      "enum": [
+        "llama_cpp",
+        "mlx",
+        "unknown"
+      ]
+    },
+    "hardware_category": {
+      "enum": [
+        "cpu_only",
+        "integrated_gpu",
+        "discrete_gpu",
+        "neural_accelerator",
+        "other"
+      ]
+    },
+    "suite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "suite_version",
+        "cases"
+      ],
+      "properties": {
+        "profile": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "suite_version": {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}$"
+        },
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "case_id",
+              "capability",
+              "modality"
+            ],
+            "properties": {
+              "case_id": {
+                "$ref": "#/$defs/case_id"
+              },
+              "capability": {
+                "$ref": "#/$defs/capability"
+              },
+              "modality": {
+                "$ref": "#/$defs/modality"
+              }
+            }
+          }
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "submission_id",
+        "suite",
+        "validity",
+        "outcomes",
+        "dimensions",
+        "model_family"
+      ],
+      "properties": {
+        "submission_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "suite": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 63
+        },
+        "validity": {
+          "$ref": "#/$defs/validity"
+        },
+        "outcomes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/outcome"
+          }
+        },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "context_window",
+            "quantization",
+            "runtime_engine",
+            "hardware"
+          ],
+          "properties": {
+            "context_window": {
+              "$ref": "#/$defs/context_window"
+            },
+            "quantization": {
+              "$ref": "#/$defs/quantization"
+            },
+            "runtime_engine": {
+              "$ref": "#/$defs/runtime_engine"
+            },
+            "hardware": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/hardware_category"
+              }
+            }
+          }
+        },
+        "model_family": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+        }
+      }
+    },
+    "facet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dimension",
+        "value",
+        "cell_count",
+        "clean_entry_count",
+        "clean_family_count",
+        "eligible"
+      ],
+      "properties": {
+        "dimension": {
+          "enum": [
+            "task",
+            "modality",
+            "context_window",
+            "quantization",
+            "runtime_engine",
+            "hardware"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_]{0,39}$"
+        },
+        "cell_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clean_entry_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clean_family_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eligible": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "$comment": "JSON Schema cannot express the cross-field rules. The Python builder and the browser additionally require: rows length equals leaderboard.entry_count; row submission_ids are unique; every row's suite index resolves and its outcomes length equals that suite's case count; at least one outcome per row is not not_applicable; suites are unique, sorted, referenced, and equal to the code registry; hardware lists are ASCII-sorted and cpu_only stands alone; the 29 facets appear in the fixed order of data-model.md with counts recomputed from rows, clean_entry_count <= cell_count, clean_family_count <= clean_entry_count, and eligible true exactly when both graduation thresholds are met. The value 'unknown' satisfies the model_family pattern and means the source is not in the reviewed registry; the Python validator also requires any other family to be in that registry. A matrix is never emitted for an empty or schema 1.0 projection, so entry_count is at least 1."
+}

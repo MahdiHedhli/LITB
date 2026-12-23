@@ -3,6 +3,7 @@
 const DATA_URL = "./data/leaderboard.json";
 const SHARD_URL_PREFIX = "./data/leaderboard-";
 const SHARD_URL_SUFFIX = ".json";
+const TASK_MATRIX_URL = "./data/task-matrix.json";
 const MAX_DATA_BYTES = 2 * 1024 * 1024;
 const DATA_FETCH_TIMEOUT_MS = 15 * 1000;
 const MAX_SUBMISSION_BYTES = 256 * 1024;
@@ -35,6 +36,69 @@ const CAPABILITIES = new Set([
   "safety_boundary",
 ]);
 const MODALITIES = new Set(["text", "vision"]);
+const TASK_MATRIX_VERSION = "1.0";
+const TASK_MATRIX_FACET_ID = "all-cases-text";
+const TASK_ORDER = Object.freeze([
+  "structured_output",
+  "coding",
+  "agent_tool_use",
+  "cyber_triage",
+  "safety_boundary",
+]);
+const MODALITY_ORDER = Object.freeze(["text", "vision"]);
+const CONTEXT_WINDOW_BUCKETS = Object.freeze([
+  "at_most_8k",
+  "over_8k_to_32k",
+  "over_32k_to_128k",
+  "over_128k_to_256k",
+  "over_256k",
+  "unknown",
+]);
+const QUANTIZATION_BUCKETS = Object.freeze([
+  "2_bit_or_lower",
+  "3_bit",
+  "4_bit",
+  "5_bit",
+  "6_bit",
+  "8_bit",
+  "16_bit_or_higher",
+  "unknown",
+]);
+const RUNTIME_ENGINE_BUCKETS = Object.freeze(["llama_cpp", "mlx", "unknown"]);
+const HARDWARE_CATEGORIES = Object.freeze([
+  "cpu_only",
+  "integrated_gpu",
+  "discrete_gpu",
+  "neural_accelerator",
+  "other",
+]);
+const FACET_DIMENSIONS = Object.freeze([
+  Object.freeze(["task", TASK_ORDER]),
+  Object.freeze(["modality", MODALITY_ORDER]),
+  Object.freeze(["context_window", CONTEXT_WINDOW_BUCKETS]),
+  Object.freeze(["quantization", QUANTIZATION_BUCKETS]),
+  Object.freeze(["runtime_engine", RUNTIME_ENGINE_BUCKETS]),
+  Object.freeze(["hardware", HARDWARE_CATEGORIES]),
+]);
+const GRADUATION_POLICY = Object.freeze({
+  version: "1.0",
+  minimum_entries: 25,
+  minimum_model_families: 5,
+});
+const TASK_OUTCOMES = new Set([
+  "pass",
+  "semantic_only",
+  "format_only",
+  "fail",
+  "not_applicable",
+]);
+const OUTCOME_LABELS = Object.freeze({
+  pass: "Pass",
+  semantic_only: "Semantic only",
+  format_only: "Format only",
+  fail: "Fail",
+});
+const MODEL_FAMILY_ID = /^[a-z0-9][a-z0-9-]{0,39}$/u;
 const OUTCOMES = new Set([
   "pass",
   "semantic_only",
@@ -103,6 +167,42 @@ const PLAUSIBILITY_ENVELOPES = Object.freeze({
     "70b_and_above": Object.freeze([0.2, 3000]),
   }),
 });
+// View control -> [fragment values, default]. The free-text search box is
+// deliberately absent, so typed text never reaches the address bar.
+const VIEW_CONTROLS = Object.freeze({
+  task: Object.freeze([Object.freeze(["all", ...TASK_ORDER]), "all"]),
+  modality: Object.freeze([Object.freeze(["all", ...MODALITY_ORDER]), "all"]),
+  context: Object.freeze([Object.freeze(["all", ...CONTEXT_WINDOW_BUCKETS]), "all"]),
+  quant: Object.freeze([Object.freeze(["all", ...QUANTIZATION_BUCKETS]), "all"]),
+  engine: Object.freeze([Object.freeze(["all", ...RUNTIME_ENGINE_BUCKETS]), "all"]),
+  hardware: Object.freeze([Object.freeze(["all", ...HARDWARE_CATEGORIES]), "all"]),
+  validity: Object.freeze([Object.freeze(["all", ...CORROBORATION_VALIDITIES]), "clean"]),
+  period: Object.freeze([null, ""]),
+  sort: Object.freeze([
+    Object.freeze([
+      "semantic",
+      "format",
+      "throughput",
+      "latency",
+      "context",
+      "recency",
+      "task",
+    ]),
+    "semantic",
+  ]),
+});
+// View control -> [facet dimension in the matrix, name shown before the value].
+// The name keeps a value such as "Other" or "Unknown" readable on its own.
+const VIEW_FACETS = Object.freeze({
+  task: Object.freeze(["task", "Task"]),
+  modality: Object.freeze(["modality", "Modality"]),
+  context: Object.freeze(["context_window", "Configured context window"]),
+  quant: Object.freeze(["quantization", "Nominal quantization"]),
+  engine: Object.freeze(["runtime_engine", "Runtime engine"]),
+  hardware: Object.freeze(["hardware", "Hardware"]),
+});
+const VIEW_FRAGMENT = /^#view(?:&[a-z]+=[a-z0-9_-]{1,40}){1,9}$/u;
+const VIEW_PERIOD = /^[0-9]{4}-(?:0[1-9]|1[0-2])$/u;
 const MEASUREMENT_OUTCOMES = new Set(["within_thresholds", "threshold_crossed"]);
 const MEASUREMENT_CATEGORY_ORDER = [
   "memory_pressure",
@@ -197,10 +297,21 @@ const elements =
         body: document.querySelector("#leaderboard-body"),
         filters: document.querySelector("#leaderboard-filters"),
         hardwareFilter: document.querySelector("#hardware-filter"),
+        hardwareLabel: document.querySelector("#hardware-filter-label"),
         validityFilter: document.querySelector("#validity-filter"),
         periodFilter: document.querySelector("#period-filter"),
         search: document.querySelector("#model-search"),
         sort: document.querySelector("#sort-results"),
+        taskSortOption: document.querySelector("#sort-results option[value='task']"),
+        taskViewFilters: document.querySelector("#task-view-filters"),
+        taskFilter: document.querySelector("#task-filter"),
+        modalityFilter: document.querySelector("#modality-filter"),
+        contextFilter: document.querySelector("#context-filter"),
+        quantizationFilter: document.querySelector("#quantization-filter"),
+        engineFilter: document.querySelector("#engine-filter"),
+        taskViewStatus: document.querySelector("#task-view-status"),
+        showAllValidity: document.querySelector("#show-all-validity"),
+        taskColumns: [...document.querySelectorAll("th.task-column")],
         status: document.querySelector("#leaderboard-status"),
         table: document.querySelector("#leaderboard-table-shell"),
         loadMore: document.querySelector("#load-more-results"),
@@ -222,6 +333,12 @@ let leaderboardIndex = null;
 let nextShardNumber = 1;
 let loadingShard = false;
 let shardRankingState = createShardRankingState();
+// Both stay null unless a validated matrix is bound to every loaded entry.
+let taskMatrix = null;
+let taskRows = null;
+let leaderboardGeneration = 0;
+// Set by the first filter or sort change, so a slow matrix never replaces it.
+let viewChosenByReader = false;
 let checkedSubmission = null;
 let checkedSubmissionText = "";
 const rawNumberTokens = new WeakMap();
@@ -1525,6 +1642,319 @@ async function validateShard(payload, expectedShardId, expectedSchemaVersion) {
   return payload;
 }
 
+function rowFacetMembers(row, suite) {
+  const members = new Set();
+  suite.cases.forEach((item, index) => {
+    // An inapplicable case is absent from its facets, never a zero or a fail.
+    if (row.outcomes[index] !== "not_applicable") {
+      members.add(`task:${item.capability}`);
+      members.add(`modality:${item.modality}`);
+    }
+  });
+  members.add(`context_window:${row.dimensions.context_window}`);
+  members.add(`quantization:${row.dimensions.quantization}`);
+  members.add(`runtime_engine:${row.dimensions.runtime_engine}`);
+  for (const category of row.dimensions.hardware) {
+    members.add(`hardware:${category}`);
+  }
+  return members;
+}
+
+function summarizeFacets(matrix) {
+  const counts = new Map();
+  for (const [dimension, values] of FACET_DIMENSIONS) {
+    for (const value of values) {
+      counts.set(`${dimension}:${value}`, { cells: 0, clean: 0, families: new Set() });
+    }
+  }
+  for (const row of matrix.rows) {
+    for (const facet of rowFacetMembers(row, matrix.suites[row.suite])) {
+      const count = counts.get(facet);
+      count.cells += 1;
+      if (row.validity === "clean") {
+        count.clean += 1;
+        if (row.model_family !== "unknown") {
+          count.families.add(row.model_family);
+        }
+      }
+    }
+  }
+  return FACET_DIMENSIONS.flatMap(([dimension, values]) =>
+    values.map((value) => {
+      const count = counts.get(`${dimension}:${value}`);
+      return {
+        dimension,
+        value,
+        cell_count: count.cells,
+        clean_entry_count: count.clean,
+        clean_family_count: count.families.size,
+        eligible:
+          count.clean >= GRADUATION_POLICY.minimum_entries &&
+          count.families.size >= GRADUATION_POLICY.minimum_model_families,
+      };
+    }),
+  );
+}
+
+function validateMatrixSuite(suite, registry) {
+  if (!hasExactKeys(suite, ["profile", "suite_version", "cases"])) {
+    return false;
+  }
+  const registered = resolveSuite(suite.profile, suite.suite_version, registry);
+  return (
+    registered !== null &&
+    Array.isArray(suite.cases) &&
+    suite.cases.length === registered.length &&
+    suite.cases.every(
+      (item, index) =>
+        hasExactKeys(item, ["case_id", "capability", "modality"]) &&
+        item.case_id === registered[index].case_id &&
+        item.capability === registered[index].capability &&
+        item.modality === registered[index].modality,
+    )
+  );
+}
+
+function validateMatrixRow(row, suites) {
+  if (
+    !hasExactKeys(row, [
+      "submission_id",
+      "suite",
+      "validity",
+      "outcomes",
+      "dimensions",
+      "model_family",
+    ]) ||
+    typeof row.submission_id !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(row.submission_id) ||
+    !isInteger(row.suite, 0, suites.length - 1) ||
+    !LEADERBOARD_VALIDITIES.has(row.validity) ||
+    !Array.isArray(row.outcomes) ||
+    row.outcomes.length !== suites[row.suite].cases.length ||
+    !row.outcomes.every((outcome) => TASK_OUTCOMES.has(outcome)) ||
+    row.outcomes.every((outcome) => outcome === "not_applicable") ||
+    typeof row.model_family !== "string" ||
+    !MODEL_FAMILY_ID.test(row.model_family) ||
+    !hasExactKeys(row.dimensions, [
+      "context_window",
+      "quantization",
+      "runtime_engine",
+      "hardware",
+    ])
+  ) {
+    return false;
+  }
+  const { hardware } = row.dimensions;
+  return (
+    CONTEXT_WINDOW_BUCKETS.includes(row.dimensions.context_window) &&
+    QUANTIZATION_BUCKETS.includes(row.dimensions.quantization) &&
+    RUNTIME_ENGINE_BUCKETS.includes(row.dimensions.runtime_engine) &&
+    Array.isArray(hardware) &&
+    hardware.length > 0 &&
+    hardware.every(
+      (category, index) =>
+        HARDWARE_CATEGORIES.includes(category) &&
+        (index === 0 || compareAsciiText(hardware[index - 1], category) < 0),
+    ) &&
+    (hardware.length === 1 || !hardware.includes("cpu_only"))
+  );
+}
+
+function validateTaskMatrix(payload, registry = SUITE_REGISTRY) {
+  const structureIsValid =
+    hasExactKeys(payload, [
+      "matrix_version",
+      "leaderboard",
+      "policies",
+      "suites",
+      "rows",
+      "facets",
+    ]) &&
+    payload.matrix_version === TASK_MATRIX_VERSION &&
+    hasExactKeys(payload.leaderboard, ["schema_version", "facet_id", "entry_count"]) &&
+    payload.leaderboard.schema_version === LEADERBOARD_SCHEMA_VERSION &&
+    payload.leaderboard.facet_id === TASK_MATRIX_FACET_ID &&
+    isInteger(payload.leaderboard.entry_count, 1) &&
+    hasExactKeys(payload.policies, [
+      "dimension_buckets",
+      "model_families",
+      "graduation",
+      "graduation_counting",
+    ]) &&
+    payload.policies.dimension_buckets === "1.0" &&
+    payload.policies.model_families === "1.0" &&
+    payload.policies.graduation_counting === "1.0" &&
+    hasExactKeys(payload.policies.graduation, Object.keys(GRADUATION_POLICY)) &&
+    Object.keys(GRADUATION_POLICY).every(
+      (key) => payload.policies.graduation[key] === GRADUATION_POLICY[key],
+    ) &&
+    Array.isArray(payload.suites) &&
+    payload.suites.length >= 1 &&
+    payload.suites.length <= 64 &&
+    payload.suites.every((suite) => validateMatrixSuite(suite, registry)) &&
+    payload.suites.every(
+      (suite, index) =>
+        index === 0 ||
+        (compareAsciiText(payload.suites[index - 1].profile, suite.profile) ||
+          compareAsciiText(payload.suites[index - 1].suite_version, suite.suite_version)) < 0,
+    ) &&
+    Array.isArray(payload.rows) &&
+    payload.rows.length === payload.leaderboard.entry_count &&
+    payload.rows.every((row) => validateMatrixRow(row, payload.suites)) &&
+    new Set(payload.rows.map((row) => row.submission_id)).size === payload.rows.length &&
+    new Set(payload.rows.map((row) => row.suite)).size === payload.suites.length;
+  if (!structureIsValid) {
+    throw new Error("Task matrix does not match the expected public schema.");
+  }
+  const expected = summarizeFacets(payload);
+  if (
+    !Array.isArray(payload.facets) ||
+    payload.facets.length !== expected.length ||
+    !payload.facets.every(
+      (facet, index) =>
+        hasExactKeys(facet, Object.keys(expected[index])) &&
+        Object.keys(expected[index]).every((key) => facet[key] === expected[index][key]),
+    )
+  ) {
+    throw new Error("Task matrix facet summaries do not match its rows.");
+  }
+  return payload;
+}
+
+function bindTaskMatrixRow(matrix, entry, position) {
+  const row = matrix.rows[position];
+  if (
+    row === undefined ||
+    row.submission_id !== entry.submission_id ||
+    entry.facet_id !== matrix.leaderboard.facet_id ||
+    row.validity !== entry.validity
+  ) {
+    return null;
+  }
+  const suite = matrix.suites[row.suite];
+  if (suite.profile !== entry.profile || suite.suite_version !== entry.suite_version) {
+    return null;
+  }
+  const categories = hardwareCategories(entry).sort(compareAsciiText);
+  if (
+    categories.length !== row.dimensions.hardware.length ||
+    categories.some((category, index) => category !== row.dimensions.hardware[index])
+  ) {
+    return null;
+  }
+  // The shipped board projects text cases, so its counts bind the text outcomes.
+  const outcomes = row.outcomes.filter((_, index) => suite.cases[index].modality === "text");
+  const count = (accepted) => outcomes.filter((outcome) => accepted.includes(outcome)).length;
+  return outcomes.length === entry.metrics.case_count &&
+    outcomes.length - count(["not_applicable"]) === entry.metrics.scored_case_count &&
+    count(["pass", "semantic_only"]) === entry.metrics.semantic_pass_count &&
+    count(["pass", "format_only"]) === entry.metrics.exact_format_pass_count
+    ? row
+    : null;
+}
+
+function taskCell(row, suite, capability, modality = "all") {
+  const outcomes = row.outcomes.filter(
+    (_, index) =>
+      suite.cases[index].capability === capability &&
+      (modality === "all" || suite.cases[index].modality === modality),
+  );
+  const scored = outcomes.filter((outcome) => outcome !== "not_applicable");
+  const inapplicable = outcomes.length - scored.length;
+  const count = (accepted) => scored.filter((outcome) => accepted.includes(outcome)).length;
+  const cell = {
+    scored_count: scored.length,
+    not_applicable_count: inapplicable,
+    semantic_pass_count: count(["pass", "semantic_only"]),
+    exact_format_pass_count: count(["pass", "format_only"]),
+  };
+  if (outcomes.length === 0) {
+    return { ...cell, state: "not_in_suite", text: "\u2014" };
+  }
+  if (scored.length === 0) {
+    return { ...cell, state: "not_applicable", text: "n/a" };
+  }
+  if (scored.length === 1) {
+    return { ...cell, state: scored[0], text: OUTCOME_LABELS[scored[0]] };
+  }
+  const parts = Object.keys(OUTCOME_LABELS)
+    .filter((outcome) => count([outcome]) > 0)
+    .map((outcome) => `${count([outcome])} ${OUTCOME_LABELS[outcome].toLowerCase()}`);
+  return {
+    ...cell,
+    state: "multiple",
+    text: `${parts.join(", ")} of ${scored.length} scored`,
+  };
+}
+
+function rowHasApplicableCase(row, suite, view) {
+  return suite.cases.some(
+    (item, index) =>
+      row.outcomes[index] !== "not_applicable" &&
+      (view.task === "all" || item.capability === view.task) &&
+      (view.modality === "all" || item.modality === view.modality),
+  );
+}
+
+function rowMatchesDimensions(row, view) {
+  return (
+    (view.context === "all" || row.dimensions.context_window === view.context) &&
+    (view.quant === "all" || row.dimensions.quantization === view.quant) &&
+    (view.engine === "all" || row.dimensions.runtime_engine === view.engine) &&
+    (view.hardware === "all" || row.dimensions.hardware.includes(view.hardware))
+  );
+}
+
+function taskSortKey(row, suite, view) {
+  const cell = taskCell(row, suite, view.task, view.modality);
+  return [
+    row.suite,
+    -cell.semantic_pass_count,
+    -cell.exact_format_pass_count,
+    -cell.scored_count,
+  ];
+}
+
+function defaultView() {
+  return Object.fromEntries(
+    Object.entries(VIEW_CONTROLS).map(([key, [, initial]]) => [key, initial]),
+  );
+}
+
+function isViewValue(key, value) {
+  const [allowed] = VIEW_CONTROLS[key];
+  return allowed === null ? VIEW_PERIOD.test(value) : allowed.includes(value);
+}
+
+function parseViewFragment(text) {
+  if (typeof text !== "string" || !VIEW_FRAGMENT.test(text)) {
+    return null;
+  }
+  const view = defaultView();
+  const seen = new Set();
+  for (const pair of text.split("&").slice(1)) {
+    const [key, value] = pair.split("=");
+    if (!Object.hasOwn(VIEW_CONTROLS, key) || seen.has(key) || !isViewValue(key, value)) {
+      return null;
+    }
+    seen.add(key);
+    view[key] = value;
+  }
+  return view.sort === "task" && view.task === "all" ? null : view;
+}
+
+function formatViewFragment(view) {
+  const pairs = Object.entries(VIEW_CONTROLS)
+    .filter(
+      ([key, [, initial]]) =>
+        view[key] !== initial &&
+        isViewValue(key, view[key]) &&
+        !(key === "sort" && view.sort === "task" && view.task === "all"),
+    )
+    .map(([key]) => `&${key}=${view[key]}`);
+  return pairs.length === 0 ? "" : `#view${pairs.join("")}`;
+}
+
 function validateRankingSegment(values) {
   const versioned = values.length > 0 && Object.hasOwn(values[0], "facet_id");
   if (values.some((entry) => Object.hasOwn(entry, "facet_id") !== versioned)) {
@@ -2317,7 +2747,12 @@ function hardwareCategories(entry) {
 
 function populateHardwareFilter(values) {
   const selected = elements.hardwareFilter.value;
-  const categories = [...new Set(values.flatMap(hardwareCategories))].sort();
+  // With a task view every closed category is offered, so an unpublished one can
+  // say so and a shared view keeps its hardware filter.
+  const categories =
+    taskMatrix === null
+      ? [...new Set(values.flatMap(hardwareCategories))].sort()
+      : [...HARDWARE_CATEGORIES].sort();
   const all = makeElement("option", "All hardware");
   all.value = "all";
   elements.hardwareFilter.replaceChildren(all);
@@ -2338,7 +2773,36 @@ function addCell(row, primary, secondary, className) {
   row.append(cell);
 }
 
-function addRow(entry, displayRank = entry.rank) {
+function addTaskCells(row, entry, view) {
+  const matrixRow = taskRows.get(entry.submission_id);
+  const suite = taskMatrix.suites[matrixRow.suite];
+  for (const capability of TASK_ORDER) {
+    const result = taskCell(matrixRow, suite, capability, view.modality);
+    const cell = makeElement("td", undefined, "task-cell");
+    cell.classList.toggle("task-selected", view.task === capability);
+    if (result.state === "not_in_suite") {
+      const dash = makeElement("span", result.text);
+      dash.setAttribute("aria-hidden", "true");
+      cell.append(dash, makeElement("span", "no case in this suite", "visually-hidden"));
+      row.append(cell);
+      continue;
+    }
+    const notes = [plural(result.scored_count + result.not_applicable_count, "case")];
+    if (result.scored_count > 0 && result.not_applicable_count > 0) {
+      notes.push(`${integer(result.not_applicable_count)} n/a`);
+    }
+    if (entry.submission_schema_version === "1.0") {
+      notes.push("tag from registry");
+    }
+    cell.append(
+      makeElement("span", result.text, `task-outcome task-outcome-${result.state}`),
+      makeElement("span", notes.join("; "), "cell-note"),
+    );
+    row.append(cell);
+  }
+}
+
+function addRow(entry, displayRank = entry.rank, view = null) {
   const row = document.createElement("tr");
   addCell(
     row,
@@ -2366,6 +2830,9 @@ function addRow(entry, displayRank = entry.rank) {
   );
   addEvidenceCell(row, entry);
   addHardwareCell(row, entry);
+  if (view !== null) {
+    addTaskCells(row, entry, view);
+  }
   addCell(
     row,
     scoreEvidenceText(entry, "semantic"),
@@ -2416,7 +2883,16 @@ function compareNullableAscending(left, right) {
   return left - right;
 }
 
-function sortedEntries(values, sort, rankBands = displayRankBands(values)) {
+function compareTaskKeys(left, right) {
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return left[index] - right[index];
+    }
+  }
+  return 0;
+}
+
+function sortedEntries(values, sort, rankBands = displayRankBands(values), taskKeys = null) {
   const result = [...values];
   result.sort((left, right) => {
     let comparison = 0;
@@ -2440,6 +2916,11 @@ function sortedEntries(values, sort, rankBands = displayRankBands(values)) {
       const leftPeriod = entryMeasurementPeriod(left) ?? "";
       const rightPeriod = entryMeasurementPeriod(right) ?? "";
       comparison = rightPeriod.localeCompare(leftPeriod);
+    } else if (sort === "task" && taskKeys !== null) {
+      comparison = compareTaskKeys(
+        taskKeys.get(left.submission_id),
+        taskKeys.get(right.submission_id),
+      );
     } else {
       comparison = rankBands.get(left.submission_id) - rankBands.get(right.submission_id);
     }
@@ -2482,22 +2963,214 @@ function resetLeaderboardState() {
   nextShardNumber = 1;
   loadingShard = false;
   shardRankingState = createShardRankingState();
+  leaderboardGeneration += 1;
+  if (pageHasTaskView()) {
+    clearTaskMatrix();
+    showTaskViewStatus([]);
+  }
   updateLoadMoreButton();
+}
+
+// A cached copy of the older page can load this script. It has none of the task
+// view's elements and keeps the standard board.
+function pageHasTaskView() {
+  return elements.taskViewFilters !== null;
+}
+
+function viewSelects() {
+  return {
+    task: elements.taskFilter,
+    modality: elements.modalityFilter,
+    context: elements.contextFilter,
+    quant: elements.quantizationFilter,
+    engine: elements.engineFilter,
+    hardware: elements.hardwareFilter,
+    validity: elements.validityFilter,
+    period: elements.periodFilter,
+    sort: elements.sort,
+  };
+}
+
+function currentView() {
+  return Object.fromEntries(
+    Object.entries(viewSelects()).map(([key, control]) => [key, control.value]),
+  );
+}
+
+function applyView(view) {
+  elements.taskSortOption.disabled = view.task === "all";
+  for (const [key, control] of Object.entries(viewSelects())) {
+    control.value = view[key];
+  }
+}
+
+function writeViewFragment() {
+  if (taskMatrix === null) {
+    return;
+  }
+  const fragment = formatViewFragment(currentView());
+  if (fragment !== "") {
+    history.replaceState(null, "", fragment);
+  } else if (location.hash.startsWith("#view")) {
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
+  }
+}
+
+function showTaskViewStatus(lines) {
+  // Rewriting an unchanged live region would announce it again on every keystroke.
+  const current = [...elements.taskViewStatus.children].map((line) => line.textContent);
+  if (current.length !== lines.length || lines.some((line, index) => line !== current[index])) {
+    elements.taskViewStatus.replaceChildren(
+      ...lines.map((line) => makeElement("span", line, "task-view-line")),
+    );
+  }
+  elements.taskViewStatus.hidden = lines.length === 0;
+}
+
+function clearTaskMatrix() {
+  taskMatrix = null;
+  taskRows = null;
+  elements.taskViewFilters.hidden = true;
+  elements.hardwareLabel.textContent = "Loaded hardware";
+  elements.showAllValidity.hidden = true;
+  elements.table.classList.remove("has-task-columns");
+  for (const column of elements.taskColumns) {
+    column.hidden = true;
+    column.classList.remove("task-selected");
+  }
+  for (const key of ["task", "modality", "context", "quant", "engine"]) {
+    viewSelects()[key].value = "all";
+  }
+  if (elements.sort.value === "task") {
+    elements.sort.value = "semantic";
+  }
+  elements.taskSortOption.disabled = true;
+  elements.taskSortOption.hidden = true;
+}
+
+function withdrawTaskMatrix() {
+  clearTaskMatrix();
+  populateHardwareFilter(entries);
+  showTaskViewStatus([
+    "Task view unavailable: its data is missing or does not match this board. The standard leaderboard is unaffected.",
+  ]);
+}
+
+function selectedLabel(control) {
+  return control.options[control.selectedIndex].textContent;
+}
+
+function selectedFacets(view) {
+  return Object.entries(VIEW_FACETS)
+    .filter(([key]) => view[key] !== "all")
+    .map(([key, [dimension, name]]) => ({
+      label: `${name}: ${selectedLabel(viewSelects()[key])}`,
+      facet: taskMatrix.facets.find(
+        (item) => item.dimension === dimension && item.value === view[key],
+      ),
+    }));
+}
+
+function plural(count, singular) {
+  return `${integer(count)} ${singular}${count === 1 ? "" : "s"}`;
+}
+
+function emptyFacetMessage(view) {
+  const empty = selectedFacets(view).find(({ facet }) => facet.cell_count === 0);
+  if (empty === undefined) {
+    return null;
+  }
+  const visionIsUnregistered = !Object.values(SUITE_REGISTRY)
+    .flat()
+    .some((item) => item.modality === "vision");
+  return `Nothing is published yet for ${empty.label}.${
+    view.modality === "vision" && visionIsUnregistered
+      ? " Vision means image input to the same five tasks, and no registered suite has a vision case yet."
+      : ""
+  }`;
+}
+
+function taskViewLines(view, counts) {
+  const lines = [];
+  const facets = selectedFacets(view);
+  if (facets.length === 1) {
+    const [{ label, facet }] = facets;
+    lines.push(
+      `${label}. ${plural(facet.cell_count, "published configuration")} in total. Toward a dedicated page: ${integer(
+        facet.clean_entry_count,
+      )} of the ${integer(GRADUATION_POLICY.minimum_entries)} clean entries and ${integer(
+        facet.clean_family_count,
+      )} of the ${integer(GRADUATION_POLICY.minimum_model_families)} registered model families needed.`,
+      facet.eligible
+        ? "Eligible. This label does not create a page; a dedicated page is a maintainer decision."
+        : "Not eligible yet. Reaching both numbers is only a label and does not create a page.",
+    );
+  }
+  if (counts.leftOut > 0) {
+    lines.push(
+      `${plural(counts.leftOut, "loaded result")} left out: no applicable case for this selection. That is not a fail or a zero.`,
+    );
+  }
+  if (counts.hidden > 0) {
+    lines.push(
+      `${plural(counts.hidden, "more loaded result")} ${
+        counts.hidden === 1 ? "matches but is" : "match but are"
+      } hidden by the validity filter (${selectedLabel(elements.validityFilter)}).`,
+    );
+  }
+  if (counts.unloaded) {
+    lines.push(
+      "Totals cover every published configuration. The table and its filters cover loaded results only.",
+    );
+  }
+  return lines;
 }
 
 function render() {
   const query = elements.search.value.trim().toLocaleLowerCase();
+  const taskView = taskMatrix === null ? null : currentView();
+  if (taskView !== null) {
+    elements.taskSortOption.disabled = taskView.task === "all";
+    if (taskView.task === "all" && taskView.sort === "task") {
+      elements.sort.value = "semantic";
+    }
+  }
   const hardware = elements.hardwareFilter.value;
   const validity = elements.validityFilter.value;
   const period = elements.periodFilter.value;
-  const eligible = filterEntriesByValidity(entries, validity, period);
-  const filtered = eligible.filter((entry) => {
+  const matchesControls = (entry) => {
     const haystack = `${entry.model.display_name} ${entry.model.source}`.toLocaleLowerCase();
     const matchesHardware = hardware === "all" || hardwareCategories(entry).includes(hardware);
-    return matchesHardware && (!query || haystack.includes(query));
-  });
+    return (
+      matchesHardware &&
+      (!query || haystack.includes(query)) &&
+      (taskView === null ||
+        rowMatchesDimensions(taskRows.get(entry.submission_id), taskView))
+    );
+  };
+  const hasApplicableCase = (entry) => {
+    if (taskView === null) {
+      return true;
+    }
+    const row = taskRows.get(entry.submission_id);
+    return rowHasApplicableCase(row, taskMatrix.suites[row.suite], taskView);
+  };
+  const eligible = filterEntriesByValidity(entries, validity, period).filter(matchesControls);
+  const filtered = eligible.filter(hasApplicableCase);
   const displayRanks = displayRankBands(entries);
-  const visible = sortedEntries(filtered, elements.sort.value, displayRanks);
+  const taskKeys =
+    taskView !== null && taskView.task !== "all"
+      ? new Map(
+          filtered.map((entry) => {
+            const row = taskRows.get(entry.submission_id);
+            return [
+              entry.submission_id,
+              taskSortKey(row, taskMatrix.suites[row.suite], taskView),
+            ];
+          }),
+        )
+      : null;
+  const visible = sortedEntries(filtered, elements.sort.value, displayRanks, taskKeys);
   const shown =
     visible.length === entries.length
       ? `${integer(entries.length)} loaded result${entries.length === 1 ? "" : "s"}`
@@ -2509,24 +3182,80 @@ function render() {
       ? `${shown} | ${integer(entries.length)} of ${integer(total)} loaded`
       : shown;
 
+  let hidden = 0;
+  if (taskView !== null) {
+    hidden =
+      filterEntriesByValidity(entries, "all", period)
+        .filter(matchesControls)
+        .filter(hasApplicableCase).length - visible.length;
+    showTaskViewStatus(
+      taskViewLines(taskView, {
+        leftOut: eligible.length - filtered.length,
+        hidden,
+        unloaded: hasUnloadedResults,
+      }),
+    );
+    elements.showAllValidity.hidden = hidden === 0;
+    elements.taskColumns.forEach((column, index) => {
+      column.classList.toggle("task-selected", taskView.task === TASK_ORDER[index]);
+    });
+  }
+
   elements.body.replaceChildren();
   updateLoadMoreButton();
   if (visible.length === 0) {
-    showStatus(
-      entries.length === 0
-        ? "No benchmark results have been published yet."
-        : validity === "clean"
-          ? "No clean loaded results match these filters. Legacy and non-clean results remain available through the validity filter."
-        : hasUnloadedResults
-          ? "No loaded results match these filters. More published results may match; load more results to expand the searchable set."
-          : "No loaded results match these filters.",
-    );
+    showStatus(emptyBoardMessage(taskView, validity, hidden, hasUnloadedResults));
     return;
   }
 
-  visible.forEach((entry) => addRow(entry, displayRanks.get(entry.submission_id)));
+  visible.forEach((entry) =>
+    addRow(entry, displayRanks.get(entry.submission_id), taskView),
+  );
   elements.status.hidden = true;
   elements.table.hidden = false;
+}
+
+function emptyBoardMessage(taskView, validity, hidden, hasUnloadedResults) {
+  if (entries.length === 0) {
+    return "No benchmark results have been published yet.";
+  }
+  const facetMessage = taskView === null ? null : emptyFacetMessage(taskView);
+  if (facetMessage !== null) {
+    return facetMessage;
+  }
+  if (validity === "clean" && (taskView === null || hidden > 0)) {
+    return "No clean loaded results match these filters. Legacy and non-clean results remain available through the validity filter.";
+  }
+  if (hidden > 0) {
+    return "No loaded results in this reported state match these filters. Other states remain available through the validity filter.";
+  }
+  return hasUnloadedResults
+    ? "No loaded results match these filters. More published results may match; load more results to expand the searchable set."
+    : "No loaded results match these filters.";
+}
+
+function bindTaskRows(matrix, values, firstPosition, target) {
+  values.forEach((entry, index) => {
+    const row = bindTaskMatrixRow(matrix, entry, firstPosition + index);
+    if (row === null) {
+      throw new Error("Task matrix does not describe the loaded leaderboard.");
+    }
+    target.set(entry.submission_id, row);
+  });
+}
+
+function applyViewFragment() {
+  const view = parseViewFragment(location.hash);
+  if (view === null) {
+    return;
+  }
+  if (taskMatrix === null) {
+    // A view link opened after a change is the newer choice once a matrix arrives.
+    viewChosenByReader = false;
+    return;
+  }
+  applyView(view);
+  render();
 }
 
 function setSubmissionStatus(message, state) {
@@ -2701,10 +3430,18 @@ async function loadNextShard() {
     ) {
       throw new Error("Leaderboard shards are inconsistent with their index.");
     }
+    const firstPosition = entries.length;
     for (const entry of payload.entries) {
       entries.push(entry);
     }
     nextShardNumber += 1;
+    if (taskMatrix !== null) {
+      try {
+        bindTaskRows(taskMatrix, payload.entries, firstPosition, taskRows);
+      } catch (error) {
+        withdrawTaskMatrix();
+      }
+    }
     populateHardwareFilter(entries);
     render();
   } finally {
@@ -2720,6 +3457,61 @@ function leaderboardUnavailable() {
   showStatus("The leaderboard could not be loaded. Try again later or view the repository for current results.");
 }
 
+async function loadTaskMatrix() {
+  if (!pageHasTaskView()) {
+    return;
+  }
+  const generation = leaderboardGeneration;
+  const schemaVersion =
+    leaderboardIndex === null
+      ? entries.every((entry) => Object.hasOwn(entry, "facet_id"))
+        ? LEADERBOARD_SCHEMA_VERSION
+        : null
+      : leaderboardIndex.schema_version;
+  const total = leaderboardIndex === null ? entries.length : leaderboardIndex.entry_count;
+  if (total === 0) {
+    return;
+  }
+  try {
+    if (schemaVersion !== LEADERBOARD_SCHEMA_VERSION) {
+      throw new Error("This leaderboard version has no task matrix.");
+    }
+    const matrix = validateTaskMatrix(await fetchBoundedJson(TASK_MATRIX_URL));
+    if (generation !== leaderboardGeneration) {
+      return;
+    }
+    const rows = new Map();
+    if (matrix.leaderboard.entry_count !== total) {
+      throw new Error("Task matrix does not match the leaderboard index.");
+    }
+    bindTaskRows(matrix, entries, 0, rows);
+    taskMatrix = matrix;
+    taskRows = rows;
+    elements.taskViewFilters.hidden = false;
+    elements.hardwareLabel.textContent = "Hardware";
+    elements.taskSortOption.hidden = false;
+    elements.table.classList.add("has-task-columns");
+    for (const column of elements.taskColumns) {
+      column.hidden = false;
+    }
+    populateHardwareFilter(entries);
+    const view = viewChosenByReader ? null : parseViewFragment(location.hash);
+    if (view !== null) {
+      applyView(view);
+    }
+    render();
+    if (viewChosenByReader) {
+      writeViewFragment();
+    }
+  } catch (error) {
+    // The board is already on screen. A task-view failure must never replace it.
+    if (generation === leaderboardGeneration) {
+      withdrawTaskMatrix();
+      render();
+    }
+  }
+}
+
 async function loadLeaderboard() {
   resetLeaderboardState();
   try {
@@ -2730,23 +3522,38 @@ async function loadLeaderboard() {
       entries = payload.entries;
       populateHardwareFilter(entries);
       render();
-      return;
-    }
-    leaderboardIndex = validateIndex(candidate);
-    if (leaderboardIndex.shard_count > 0) {
-      await loadNextShard();
     } else {
-      populateHardwareFilter(entries);
-      render();
+      leaderboardIndex = validateIndex(candidate);
+      if (leaderboardIndex.shard_count > 0) {
+        await loadNextShard();
+      } else {
+        populateHardwareFilter(entries);
+        render();
+      }
     }
   } catch (error) {
     leaderboardUnavailable();
+    return;
   }
+  await loadTaskMatrix();
 }
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    CAPABILITIES,
+    CONTEXT_WINDOW_BUCKETS,
+    GRADUATION_POLICY,
+    HARDWARE_CATEGORIES,
+    MODALITIES,
+    MODALITY_ORDER,
+    QUANTIZATION_BUCKETS,
+    RUNTIME_ENGINE_BUCKETS,
     SUITE_REGISTRY,
+    TASK_MATRIX_URL,
+    TASK_MATRIX_VERSION,
+    TASK_ORDER,
+    TASK_OUTCOMES,
+    bindTaskMatrixRow,
     computeConfigCellDigest,
     computeSubmissionId,
     decodeStrictUtf8,
@@ -2754,17 +3561,25 @@ if (typeof module !== "undefined" && module.exports) {
     entryScoreIntervals,
     expectedRankBandOrder,
     filterEntriesByValidity,
+    formatViewFragment,
     intervalsOverlap,
     parseStrictJson,
+    parseViewFragment,
     plausibilityEvidenceText,
     resolveSuite,
+    rowHasApplicableCase,
+    rowMatchesDimensions,
     scorePercent,
     scoreEvidenceText,
     sortedEntries,
+    summarizeFacets,
+    taskCell,
+    taskSortKey,
     validateEntry,
     validateFullRankBands,
     validateParameterScale,
     validateSubmission,
+    validateTaskMatrix,
     validateIndex,
     validateModel,
     validatePayload,
@@ -2778,10 +3593,22 @@ if (typeof module !== "undefined" && module.exports) {
 
 if (typeof document !== "undefined") {
   elements.search.addEventListener("input", render);
-  elements.hardwareFilter.addEventListener("change", render);
-  elements.validityFilter.addEventListener("change", render);
-  elements.periodFilter.addEventListener("change", render);
-  elements.sort.addEventListener("change", render);
+  for (const control of Object.values(viewSelects())) {
+    // The older page has no task view controls.
+    control?.addEventListener("change", () => {
+      viewChosenByReader = true;
+      render();
+      writeViewFragment();
+    });
+  }
+  elements.showAllValidity?.addEventListener("click", () => {
+    elements.validityFilter.value = "all";
+    render();
+    writeViewFragment();
+    // The button hides itself, so hand focus to the control it changed.
+    elements.validityFilter.focus();
+  });
+  window.addEventListener("hashchange", applyViewFragment);
   elements.filters.addEventListener("submit", (event) => event.preventDefault());
   elements.submissionFile.addEventListener("change", checkSubmissionFile);
   elements.copySubmission.addEventListener("click", copyCheckedSubmission);

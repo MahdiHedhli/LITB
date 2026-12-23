@@ -151,9 +151,14 @@ content digest without uploading the file. Those checks are defense in depth, no
 the Python validator, privacy gate, pull-request boundary, or review.
 
 The same byte-oriented path protects published leaderboard reads. The browser fetches the legacy
-monolith, index, and shards as bounded bytes, applies fatal UTF-8 decoding, rejects a leading
-byte-order mark, and uses the strict duplicate-member-rejecting parser before validating any
+monolith, index, shards, and task matrix as bounded bytes, applies fatal UTF-8 decoding, rejects a
+leading byte-order mark, and uses the strict duplicate-member-rejecting parser before validating any
 transport or entry shape.
+
+The task matrix makes Pages serve each displayed record's categorical per-case outcomes. Those
+outcomes are already public in the accepted submission files. The matrix adds only closed groups,
+registry IDs, and counts. It carries no model, runtime, hardware, or precision text, and no case
+route or termination. A shared view link holds closed filter values and never the search text.
 
 Before deliberately publishing a result:
 

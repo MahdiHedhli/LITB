@@ -9,10 +9,30 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SITE_ROOT = PROJECT_ROOT / "site"
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+sys.path.insert(0, str(PROJECT_ROOT / "tests"))
+
+from local_inference_test_bench import submissions as submissions_module  # noqa: E402
+from local_inference_test_bench.submissions import (  # noqa: E402
+    build_leaderboard,
+    write_leaderboard_bundle,
+)
+from local_inference_test_bench.task_matrix import (  # noqa: E402
+    CONTEXT_WINDOW_BUCKETS,
+    MODALITY_ORDER,
+    QUANTIZATION_BUCKETS,
+    RUNTIME_ENGINE_BUCKETS,
+    TASK_ORDER,
+    build_task_matrix,
+    write_task_matrix,
+)
+from test_submissions import legacy_submission_fixture  # noqa: E402
+from test_task_matrix import synthetic_submission, write_records  # noqa: E402
 
 
 class StartTagCollector(HTMLParser):
@@ -520,6 +540,674 @@ class SiteSafetyTests(unittest.TestCase):
             self.assertEqual(payload["index_version"], "1.0")
             self.assertEqual(payload["entry_count"] == 0, payload["shard_count"] == 0)
             self.assertLessEqual(payload["shard_count"], payload["entry_count"])
+
+
+TASK_LABELS = {
+    "structured_output": "Structured output",
+    "coding": "Coding",
+    "agent_tool_use": "Agent and tool use",
+    "cyber_triage": "Cyber triage",
+    "safety_boundary": "Safety boundary",
+}
+# Every option a reader can pick, by control. Each value names the group the filter
+# applies, so a wrong label would misreport results.
+OPTION_LABELS = {
+    "task-filter": {"all": "All tasks", **TASK_LABELS},
+    "modality-filter": {
+        "all": "All modalities",
+        "text": "Text",
+        "vision": "Vision (image input)",
+    },
+    "context-filter": {
+        "all": "All windows",
+        "at_most_8k": "Up to 8K tokens",
+        "over_8k_to_32k": "Over 8K to 32K tokens",
+        "over_32k_to_128k": "Over 32K to 128K tokens",
+        "over_128k_to_256k": "Over 128K to 256K tokens",
+        "over_256k": "Over 256K tokens",
+        "unknown": "Window not reported",
+    },
+    "quantization-filter": {
+        "all": "All bit widths",
+        "2_bit_or_lower": "2-bit or lower",
+        "3_bit": "3-bit",
+        "4_bit": "4-bit",
+        "5_bit": "5-bit",
+        "6_bit": "6-bit",
+        "8_bit": "8-bit",
+        "16_bit_or_higher": "16-bit or higher",
+        "unknown": "Unknown or not recognized",
+    },
+    "engine-filter": {
+        "all": "All engines",
+        "llama_cpp": "llama.cpp",
+        "mlx": "MLX",
+        "unknown": "Unknown or not recognized",
+    },
+    "validity-filter": {
+        "clean": "Clean only",
+        "all": "All reported states",
+        "nonquiescent": "Nonquiescent",
+        "degraded_midrun": "Degraded mid-run",
+        "legacy_unreported": "Legacy: not reported",
+    },
+    "sort-results": {
+        "semantic": "Semantic score",
+        "format": "Format score",
+        "throughput": "Throughput",
+        "latency": "Lowest latency",
+        "context": "Declared context",
+        "recency": "Most recent month",
+        "task": "Selected task outcome",
+    },
+}
+
+
+class TaskViewTests(unittest.TestCase):
+    """The task view on synthetic records plus one retained schema 1.0 record."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.html = (SITE_ROOT / "index.html").read_text(encoding="utf-8")
+        cls.javascript = (SITE_ROOT / "app.js").read_text(encoding="utf-8")
+        cls.css = (SITE_ROOT / "styles.css").read_text(encoding="utf-8")
+        cls.parser = StartTagCollector()
+        cls.parser.feed(cls.html)
+        cls.temporary = tempfile.TemporaryDirectory(prefix="litb-task-view-")
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.root = Path(cls.temporary.name)
+        cls.records = {
+            "clean": synthetic_submission(name="Synthetic clean"),
+            "inapplicable": synthetic_submission(
+                name="Synthetic inapplicable",
+                precision="MLX 8-bit",
+                backend="MLX 1.0",
+                outcomes=("pass", "not_applicable", "pass", "pass", "pass"),
+            ),
+            "disturbed": synthetic_submission(
+                name="Synthetic disturbed",
+                validity="nonquiescent",
+                outcomes=("pass", "fail", "pass", "pass", "pass"),
+            ),
+            "legacy": legacy_submission_fixture()[1],
+        }
+        cls.ids = {name: item["submission_id"][:12] for name, item in cls.records.items()}
+        submissions = cls.root / "submissions"
+        submissions.mkdir()
+        write_records(submissions, cls.records.values())
+        leaderboard = build_leaderboard(submissions)
+        matrix = build_task_matrix(leaderboard, submissions)
+        cls.bundle = cls.root / "bundle"
+        write_leaderboard_bundle(leaderboard, cls.bundle)
+        write_task_matrix(matrix, cls.bundle)
+        # A low limit splits the same synthetic board across several shards.
+        cls.sharded = cls.root / "sharded"
+        with mock.patch.object(submissions_module, "_MAX_DATA_FILE_BYTES", 6_000):
+            _index, shards = write_leaderboard_bundle(leaderboard, cls.sharded)
+        assert len(shards) > 1
+        cls.shard_count = len(shards)
+        write_task_matrix(matrix, cls.sharded)
+
+    def run_node(self, runner: str, *arguments: object) -> dict:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is unavailable")
+        completed = subprocess.run(
+            [
+                node,
+                str(PROJECT_ROOT / "tests" / runner),
+                str(SITE_ROOT / "app.js"),
+                *(str(argument) for argument in arguments),
+            ],
+            cwd=PROJECT_ROOT,
+            check=False,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        return json.loads(completed.stdout)
+
+    def run_page(
+        self, scenarios: dict, bundle: Path | None = None, page: Path | None = None
+    ) -> dict:
+        source = self.root / f"{self.id().rsplit('.', 1)[-1]}.json"
+        source.write_text(json.dumps(scenarios), encoding="utf-8")
+        return self.run_node(
+            "js_task_view_page_runner.js",
+            page or SITE_ROOT / "index.html",
+            bundle or self.bundle,
+            source,
+        )
+
+    def option_labels(self, control: str) -> dict[str, str]:
+        start = self.html.index(f'<select id="{control}"')
+        body = self.html[start : self.html.index("</select>", start)]
+        return dict(re.findall(r'<option value="([^"]+)"[^>]*>([^<]+)</option>', body))
+
+    def named(self, snapshot: dict) -> list[str]:
+        names = {identifier: name for name, identifier in self.ids.items()}
+        return [names[identifier] for identifier in snapshot["ids"]]
+
+    def test_task_view_markup_is_labelled_and_hidden_by_default(self) -> None:
+        tags = self.parser.tags
+        by_id = {attrs["id"]: (tag, attrs) for tag, attrs in tags if attrs.get("id")}
+        fieldset = by_id["task-view-filters"]
+        self.assertEqual(fieldset[0], "fieldset")
+        self.assertIn("hidden", fieldset[1])
+        self.assertRegex(self.html, r'id="task-view-filters" hidden>\s*<legend>[^<]+</legend>')
+        labels = {attrs.get("for") for tag, attrs in tags if tag == "label"}
+        for control, values in (
+            ("task-filter", TASK_ORDER),
+            ("modality-filter", MODALITY_ORDER),
+            ("context-filter", CONTEXT_WINDOW_BUCKETS),
+            ("quantization-filter", QUANTIZATION_BUCKETS),
+            ("engine-filter", RUNTIME_ENGINE_BUCKETS),
+        ):
+            with self.subTest(control=control):
+                self.assertEqual(by_id[control][0], "select")
+                self.assertIn(control, labels)
+                start = self.html.index(f'<select id="{control}"')
+                body = self.html[start : self.html.index("</select>", start)]
+                self.assertEqual(
+                    re.findall(r'<option value="([^"]+)"', body), ["all", *values]
+                )
+        columns = [
+            attrs for tag, attrs in tags if tag == "th" and attrs.get("class") == "task-column"
+        ]
+        self.assertEqual(len(columns), len(TASK_ORDER))
+        for column in columns:
+            self.assertEqual(column["scope"], "col")
+            self.assertIn("hidden", column)
+        status = by_id["task-view-status"][1]
+        self.assertEqual(status["role"], "status")
+        self.assertIn("hidden", status)
+        self.assertIn("hidden", by_id["show-all-validity"][1])
+        self.assertEqual(by_id["show-all-validity"][1]["type"], "button")
+
+    def test_option_labels_name_the_value_they_select(self) -> None:
+        for control, labels in OPTION_LABELS.items():
+            with self.subTest(control=control):
+                self.assertEqual(self.option_labels(control), labels)
+
+    def test_task_column_headers_follow_the_task_order(self) -> None:
+        headers = re.findall(
+            r'<th scope="col" class="task-column" hidden>\s*'
+            r'<span class="metric-label">([^<]+)</span>',
+            self.html,
+        )
+        self.assertEqual(headers, [TASK_LABELS[task] for task in TASK_ORDER])
+        options = self.option_labels("task-filter")
+        self.assertEqual(headers, [options[task] for task in TASK_ORDER])
+
+    def test_hidden_elements_stay_hidden_whatever_their_display(self) -> None:
+        # Fields, buttons, and the task fieldset set `display`, which would otherwise
+        # win over the browser's own rule for the `hidden` attribute.
+        self.assertRegex(self.css, r"(?m)^\[hidden\] \{\s*display: none !important;\s*\}")
+
+    def test_task_view_sits_outside_the_standard_filter_grid(self) -> None:
+        form = self.html[self.html.index('<form class="filters"') :]
+        standard = form[: form.index("<fieldset")]
+        self.assertRegex(standard, r'^<form [^>]+>\s*<div class="filter-grid">')
+        self.assertEqual(standard.count("<div"), standard.count("</div>"))
+        self.assertEqual(standard.count('<div class="field'), 5)
+        self.assertLess(form.index("</fieldset>"), form.index("</form>"))
+        rules = {
+            name: self.css[self.css.index(f"\n{name} {{") :].split("}", 1)[0]
+            for name in (".filters", ".filter-grid", ".task-view-filters")
+        }
+        self.assertNotIn("grid", rules[".filters"])
+        self.assertIn(
+            "grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));",
+            rules[".filter-grid"],
+        )
+        self.assertNotIn("grid-column", rules[".task-view-filters"])
+
+    def test_task_view_keeps_one_fetch_and_degrades_locally(self) -> None:
+        self.assertEqual(len(re.findall(r"\bfetch\s*\(", self.javascript)), 1)
+        self.assertIn(
+            'const TASK_MATRIX_URL = "./data/task-matrix.json";', self.javascript
+        )
+        start = self.javascript.index("async function loadTaskMatrix(")
+        body = self.javascript[start : self.javascript.index("\n}\n", start)]
+        self.assertIn("fetchBoundedJson(TASK_MATRIX_URL)", body)
+        self.assertIn("catch (error)", body)
+        self.assertNotIn("leaderboardUnavailable", body)
+
+    def test_unusable_matrix_leaves_the_standard_board(self) -> None:
+        broken = (
+            "missing",
+            "truncated",
+            "swapped_rows",
+            "other_record",
+            "last_row_validity",
+        )
+        results = self.run_page(
+            {
+                "valid": {},
+                **{
+                    name: {
+                        "matrix": name,
+                        "hash": "#view&validity=all",
+                        "steps": [{"set": "validity-filter", "value": "all"}],
+                    }
+                    for name in broken
+                },
+            }
+        )
+        valid = results["valid"]["snapshots"][0]
+        self.assertFalse(valid["filters_hidden"])
+        self.assertEqual(valid["cells"], [12 + len(TASK_ORDER)])
+        self.assertEqual(valid["columns_hidden"], [False] * len(TASK_ORDER))
+        self.assertTrue(valid["table_has_task_columns"])
+        self.assertEqual(valid["hardware_label"], "Hardware")
+        for name in broken:
+            with self.subTest(matrix=name):
+                first, everything = results[name]["snapshots"]
+                self.assertCountEqual(self.named(first), ["clean", "inapplicable"])
+                self.assertCountEqual(self.named(everything), list(self.ids))
+                for item in (first, everything):
+                    self.assertEqual(item["cells"], [12])
+                    self.assertIsNone(item["status"])
+                    self.assertTrue(item["filters_hidden"])
+                    self.assertTrue(item["show_all_hidden"])
+                    self.assertTrue(item["task_sort_disabled"])
+                    self.assertEqual(set(item["columns_hidden"]), {True})
+                    self.assertFalse(item["table_has_task_columns"])
+                    self.assertEqual(item["hardware_label"], "Loaded hardware")
+                    self.assertEqual(len(item["task_status"]), 1)
+                    self.assertIn("Task view unavailable", item["task_status"][0])
+                    self.assertEqual(item["hash"], "#view&validity=all")
+
+    def test_later_shard_mismatch_withdraws_the_whole_view(self) -> None:
+        load_all = [{"click": "load-more-results"}] * (self.shard_count - 1)
+        results = self.run_page(
+            {
+                "valid": {"steps": load_all},
+                "stale": {
+                    "matrix": "last_row_validity",
+                    "hash": "#view&task=coding&validity=all&sort=task",
+                    "steps": [
+                        *load_all,
+                        {"set": "validity-filter", "value": "all"},
+                    ],
+                },
+            },
+            self.sharded,
+        )
+        first, *_rest, last = results["valid"]["snapshots"]
+        self.assertFalse(first["load_more_hidden"])
+        self.assertIn(
+            "Totals cover every published configuration. The table and its filters cover "
+            "loaded results only.",
+            first["task_status"],
+        )
+        self.assertTrue(last["load_more_hidden"])
+        self.assertFalse(last["filters_hidden"])
+
+        before = results["stale"]["snapshots"][0]
+        after = results["stale"]["snapshots"][-1]
+        self.assertFalse(before["filters_hidden"])
+        self.assertEqual((before["task"], before["sort"]), ("coding", "task"))
+        self.assertTrue(before["table_has_task_columns"])
+        self.assertEqual(before["selected_columns"], [False, True, False, False, False])
+        self.assertTrue(after["filters_hidden"])
+        # Nothing of the withdrawn view may keep acting on the standard board.
+        self.assertEqual((after["task"], after["sort"]), ("all", "semantic"))
+        self.assertTrue(after["task_sort_disabled"])
+        self.assertFalse(after["table_has_task_columns"])
+        self.assertEqual(after["selected_columns"], [False] * 5)
+        self.assertEqual(after["hardware_label"], "Loaded hardware")
+        self.assertEqual(set(after["columns_hidden"]), {True})
+        self.assertIn("Task view unavailable", after["task_status"][0])
+        self.assertCountEqual(self.named(after), list(self.ids))
+        self.assertEqual(after["cells"], [12])
+
+    def test_late_matrix_keeps_the_choice_the_reader_already_made(self) -> None:
+        shared = "#view&task=coding&validity=nonquiescent"
+        results = self.run_page(
+            {
+                "untouched": {"hash": shared, "before_matrix": []},
+                "touched": {
+                    "hash": shared,
+                    "before_matrix": [{"set": "validity-filter", "value": "all"}],
+                },
+                "returned_to_defaults": {
+                    "hash": shared,
+                    "before_matrix": [
+                        {"set": "sort-results", "value": "latency"},
+                        {"set": "sort-results", "value": "semantic"},
+                    ],
+                },
+                "link_opened_later": {
+                    "before_matrix": [
+                        {"set": "validity-filter", "value": "all"},
+                        {"hash": shared},
+                    ],
+                },
+                "searched": {
+                    "hash": shared,
+                    "before_matrix": [{"set": "model-search", "value": "synthetic"}],
+                },
+            }
+        )
+        # With no choice made, or a newer link opened, the shared view applies.
+        for name in ("untouched", "link_opened_later", "searched"):
+            with self.subTest(scenario=name):
+                last = results[name]["snapshots"][-1]
+                self.assertFalse(last["filters_hidden"])
+                self.assertEqual((last["task"], last["validity"]), ("coding", "nonquiescent"))
+                self.assertEqual(last["hash"], shared)
+                self.assertEqual(self.named(last), ["disturbed"])
+        chosen, late = results["touched"]["snapshots"]
+        self.assertTrue(chosen["filters_hidden"])
+        self.assertEqual(chosen["hash"], shared)
+        self.assertCountEqual(self.named(chosen), list(self.ids))
+        self.assertFalse(late["filters_hidden"])
+        self.assertEqual((late["task"], late["validity"]), ("all", "all"))
+        self.assertEqual(late["ids"], chosen["ids"])
+        self.assertEqual(late["hash"], "#view&validity=all")
+        defaults = results["returned_to_defaults"]["snapshots"][-1]
+        self.assertFalse(defaults["filters_hidden"])
+        self.assertEqual((defaults["task"], defaults["validity"]), ("all", "clean"))
+        self.assertEqual(defaults["hash"], "")
+
+    def test_matrix_arriving_after_the_board_failed_changes_nothing(self) -> None:
+        second_shard = "leaderboard-000002.json"
+        results = self.run_page(
+            {
+                matrix: {
+                    "matrix": matrix,
+                    "missing": [second_shard],
+                    "before_matrix": [{"click": "load-more-results"}],
+                }
+                for matrix in ("none", "truncated")
+            },
+            self.sharded,
+        )
+        for matrix, result in results.items():
+            with self.subTest(matrix=matrix):
+                self.assertIn(second_shard, result["requested"])
+                failed, late = result["snapshots"]
+                self.assertIn("could not be loaded", failed["status"])
+                self.assertEqual(late, failed)
+                self.assertTrue(late["filters_hidden"])
+                self.assertEqual(late["task_status"], [])
+
+    def test_cached_older_page_loads_the_standard_board(self) -> None:
+        older = self.html
+        for pattern in (
+            r"<fieldset.*?</fieldset>",
+            r'<p class="task-view-status".*?</p>',
+            r'<button\s+class="[^"]*show-all-validity".*?</button>',
+            r'<th scope="col" class="task-column".*?</th>',
+            r'<option value="task".*?</option>',
+            r' id="hardware-filter-label"',
+        ):
+            older, count = re.subn(pattern, "", older, flags=re.DOTALL)
+            self.assertGreater(count, 0, pattern)
+        self.assertNotIn("task-", older)
+        page = self.root / "older.html"
+        page.write_text(older, encoding="utf-8")
+        load_all = [{"click": "load-more-results"}] * (self.shard_count - 1)
+        result = self.run_page(
+            {
+                "older": {
+                    "hash": "#view&task=coding",
+                    "steps": [
+                        {"set": "validity-filter", "value": "all"},
+                        {"hash": "#view&validity=clean"},
+                        *load_all,
+                    ],
+                }
+            },
+            self.sharded,
+            page,
+        )["older"]
+        self.assertNotIn("task-matrix.json", result["requested"])
+        last = result["snapshots"][-1]
+        self.assertCountEqual(self.named(last), list(self.ids))
+        self.assertEqual(last["cells"], [12])
+        self.assertIsNone(last["status"])
+        self.assertEqual(last["validity"], "all")
+
+    def test_facet_text_names_the_dimension_before_the_value(self) -> None:
+        controls = {
+            "task": "task-filter",
+            "modality": "modality-filter",
+            "context": "context-filter",
+            "quant": "quantization-filter",
+            "engine": "engine-filter",
+        }
+        expected = {}
+        for key, control in controls.items():
+            label = re.search(rf'<label for="{control}">([^<]+)</label>', self.html).group(1)
+            for value, option in OPTION_LABELS[control].items():
+                if value != "all":
+                    expected[f"#view&{key}={value}"] = f"{label}: {option}"
+        expected["#view&hardware=other"] = "Hardware: Other"
+        results = self.run_page({fragment: {"hash": fragment} for fragment in expected})
+        empty = 0
+        for fragment, text in expected.items():
+            with self.subTest(fragment=fragment):
+                snapshot = results[fragment]["snapshots"][0]
+                self.assertTrue(snapshot["task_status"][0].startswith(f"{text}. "))
+                if snapshot["task_status"][0].startswith(f"{text}. 0 published"):
+                    empty += 1
+                    self.assertTrue(
+                        snapshot["status"].startswith(f"Nothing is published yet for {text}.")
+                    )
+        self.assertGreater(empty, 0)
+
+    def test_default_view_counts_hidden_rows_and_offers_every_state(self) -> None:
+        before, after = self.run_page(
+            {"default": {"steps": [{"click": "show-all-validity"}]}}
+        )["default"]["snapshots"]
+        self.assertEqual(before["validity"], "clean")
+        self.assertEqual(
+            before["task_status"],
+            [
+                "2 more loaded results match but are hidden by the validity filter "
+                "(Clean only)."
+            ],
+        )
+        self.assertFalse(before["show_all_hidden"])
+        self.assertEqual(before["hash"], "")
+        self.assertEqual(after["validity"], "all")
+        self.assertTrue(after["show_all_hidden"])
+        self.assertCountEqual(self.named(after), list(self.ids))
+        self.assertEqual(after["hash"], "#view&validity=all")
+        # The pressed button hides itself, so focus must land somewhere useful.
+        self.assertEqual(after["focus"], "validity-filter")
+        legacy = after["task_cells"][self.ids["legacy"]]
+        self.assertTrue(all(cell.endswith("1 case; tag from registry") for cell in legacy))
+        self.assertEqual(
+            after["task_cells"][self.ids["inapplicable"]][1], "n/a 1 case"
+        )
+        self.assertEqual(after["task_cells"][self.ids["disturbed"]][1], "Fail 1 case")
+
+    def test_task_selection_leaves_inapplicable_rows_out_and_counts_them(self) -> None:
+        snapshots = self.run_page(
+            {
+                "task": {
+                    "hash": "#view&validity=all",
+                    "steps": [
+                        {"set": "task-filter", "value": "coding"},
+                        {"set": "sort-results", "value": "task"},
+                        {"set": "task-filter", "value": "all"},
+                    ],
+                }
+            }
+        )["task"]["snapshots"]
+        everything, coding, ordered, cleared = snapshots
+        self.assertCountEqual(self.named(everything), list(self.ids))
+        self.assertCountEqual(self.named(coding), ["clean", "disturbed", "legacy"])
+        self.assertEqual(coding["selected_columns"], [False, True, False, False, False])
+        status = " ".join(coding["task_status"])
+        self.assertIn("1 loaded result left out: no applicable case", status)
+        self.assertIn("Task: Coding. 3 published configurations in total.", status)
+        self.assertIn(
+            "1 of the 25 clean entries and 0 of the 5 registered model families needed.", status
+        )
+        self.assertIn("does not create a page", status)
+        self.assertFalse(coding["task_sort_disabled"])
+        self.assertEqual(self.named(ordered)[-1], "disturbed")
+        self.assertEqual(ordered["hash"], "#view&task=coding&validity=all&sort=task")
+        # Clearing the task also clears the sort that depends on it.
+        self.assertEqual(cleared["sort"], "semantic")
+        self.assertTrue(cleared["task_sort_disabled"])
+        self.assertEqual(cleared["hash"], "#view&validity=all")
+
+    def test_unpublished_facets_say_so(self) -> None:
+        results = self.run_page(
+            {
+                "vision": {"steps": [{"set": "modality-filter", "value": "vision"}]},
+                "hardware": {"hash": "#view&hardware=cpu_only"},
+                "no_match": {
+                    "steps": [
+                        {"set": "quantization-filter", "value": "8_bit"},
+                        {"set": "engine-filter", "value": "llama_cpp"},
+                    ]
+                },
+            }
+        )
+        vision = results["vision"]["snapshots"][-1]
+        self.assertEqual(vision["ids"], [])
+        self.assertIn(
+            "Nothing is published yet for Modality: Vision (image input).", vision["status"]
+        )
+        self.assertIn("no registered suite has a vision case yet", vision["status"])
+        self.assertTrue(vision["show_all_hidden"])
+        self.assertIn(
+            "Nothing is published yet for Hardware: CPU only.",
+            results["hardware"]["snapshots"][0]["status"],
+        )
+        self.assertEqual(
+            results["no_match"]["snapshots"][-1]["status"],
+            "No loaded results match these filters.",
+        )
+
+    def test_shared_fragment_opens_the_same_view_and_search_stays_private(self) -> None:
+        fragment = "#view&task=coding&validity=all&sort=task"
+        results = self.run_page(
+            {
+                "built": {
+                    "steps": [
+                        {"click": "show-all-validity"},
+                        {"set": "task-filter", "value": "coding"},
+                        {"set": "sort-results", "value": "task"},
+                    ]
+                },
+                "opened": {
+                    "hash": fragment,
+                    "steps": [
+                        {"set": "model-search", "value": "synthetic"},
+                        {"hash": "#leaderboard"},
+                        {"hash": "#view&quant=8_bit"},
+                    ],
+                },
+                "unknown": {"hash": "#view&task=coding&model=synthetic"},
+            }
+        )
+        built = results["built"]["snapshots"][-1]
+        opened, searched, anchored, changed = results["opened"]["snapshots"]
+        self.assertEqual(built["hash"], fragment)
+        self.assertEqual(opened["board"], built["board"])
+        self.assertEqual(opened["task_status"], built["task_status"])
+        self.assertEqual(searched["hash"], fragment)
+        self.assertCountEqual(self.named(searched), ["clean", "disturbed"])
+        self.assertEqual(anchored["ids"], searched["ids"])
+        self.assertEqual(self.named(changed), ["inapplicable"])
+        self.assertEqual(changed["validity"], "clean")
+        ignored = results["unknown"]["snapshots"][0]
+        self.assertEqual(ignored["selected_columns"], [False] * 5)
+        self.assertCountEqual(self.named(ignored), ["clean", "inapplicable"])
+
+    def test_task_matrix_validator_and_binding_are_closed(self) -> None:
+        for bundle in (self.bundle, self.sharded):
+            result = self.run_node("js_task_matrix_runner.js", bundle)
+            with self.subTest(bundle=bundle.name):
+                self.assertTrue(result["valid"])
+                self.assertTrue(result["bound_all_rows"])
+                self.assertTrue(result["row_count_equals_entries"])
+                self.assertTrue(result["outcome_edit_needs_the_binding"])
+                self.assertEqual(len(result["rejections"]), 18)
+                self.assertEqual(
+                    [name for name, value in result["rejections"].items() if not value], []
+                )
+
+    def test_live_bundle_passes_the_browser_validator(self) -> None:
+        submissions = SITE_ROOT / "data" / "submissions"
+        leaderboard = build_leaderboard(submissions)
+        matrix = build_task_matrix(leaderboard, submissions)
+        if matrix is None:
+            self.skipTest("the accepted corpus has no schema 1.1 projection")
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "bundle"
+            write_leaderboard_bundle(leaderboard, bundle)
+            write_task_matrix(matrix, bundle)
+            result = self.run_node("js_task_matrix_runner.js", bundle)
+        self.assertTrue(result["valid"])
+        self.assertTrue(result["bound_all_rows"])
+        self.assertTrue(result["row_count_equals_entries"])
+
+    def test_task_cells_and_filters_never_score_inapplicable_rows(self) -> None:
+        result = self.run_node("js_task_matrix_runner.js", self.bundle)
+        self.assertEqual(
+            result["cells"],
+            {
+                "pass": ["pass", "Pass"],
+                "semantic_only": ["semantic_only", "Semantic only"],
+                "format_only": ["format_only", "Format only"],
+                "fail": ["fail", "Fail"],
+                "single_beside_inapplicable": ["not_applicable", "n/a"],
+                "multiple": ["multiple", "1 pass, 1 fail of 2 scored"],
+                "not_applicable": ["not_applicable", "n/a"],
+                "not_in_suite": ["not_in_suite", "\u2014"],
+            },
+        )
+        self.assertNotIn("a-inapplicable", result["selected"]["coding"])
+        self.assertEqual(result["selected"]["vision"], ["b-all"])
+        self.assertEqual(result["selected"]["triage_vision"], [])
+        self.assertEqual(result["selected"]["eight_bit"], ["a-pass"])
+        self.assertEqual(result["facet_cells"]["coding"], 6)
+        self.assertEqual(result["facet_cells"]["vision"], 1)
+
+    def test_task_sort_groups_by_suite_and_outcome_class(self) -> None:
+        self.assertEqual(
+            self.run_node("js_task_matrix_runner.js", self.bundle)["task_order"],
+            ["a-pass", "a-semantic", "a-format", "a-fail", "b-all", "b-mixed"],
+        )
+
+    def test_view_fragment_round_trips_and_ignores_unknown_state(self) -> None:
+        result = self.run_node("js_view_state_runner.js")
+        self.assertTrue(result.pop("full_round_trip"))
+        self.assertEqual(result.pop("full_view")["period"], "2026-01")
+        self.assertEqual(
+            result.pop("reordered_is_canonicalized"), "#view&task=coding&sort=latency"
+        )
+        for key in (
+            "defaults",
+            "free_text_period_is_not_written",
+            "task_sort_without_task_is_not_written",
+        ):
+            self.assertEqual(result.pop(key), "", key)
+        self.assertEqual(len(result), 11)
+        self.assertEqual({key: value for key, value in result.items() if value is not None}, {})
+
+    def test_task_view_wording_claims_no_score(self) -> None:
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", self.html))
+        for expected in (
+            "outcome, not a score",
+            "They are not scores and carry no rank.",
+            "Facet totals cover all published configurations, while the table and its filters "
+            "cover loaded results.",
+            "Configured context window means the window the contributor reports configuring, not "
+            "the model\u2019s declared limit; the suite does not test context length.",
+            "Show all reported states",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,42 @@ versioned envelope for the declared coarse hardware class and explicit model-siz
 means the model scale, hardware class, or facet performance was unavailable. Plausibility never
 drops, gates, or changes a rank band.
 
+## Task cells and dimension groups
+
+The task columns say what happened on the cases for each task. They are not scores.
+
+| Cell | Meaning |
+|---|---|
+| `Pass` | The answer was right and in the required format. |
+| `Semantic only` | The answer was right; the required format was not. |
+| `Format only` | The format was right; the answer was not. |
+| `Fail` | Neither was right. |
+| Counts, such as `1 pass, 1 fail of 2 scored` | The suite has several cases for the task. |
+| `n/a` | Every case for the task was `not_applicable`. |
+| A dash | The suite has no case for the task. |
+
+One case per task shows what happened once. It does not show that one model is better than another at
+that task, so the site gives no per-task rank, percentage, or interval. The rank band still covers all
+text cases.
+
+“Tag from registry” marks schema `1.0` results. Those records hold no task tag, so the site takes it
+from the suite definition by case position.
+
+Selecting a task leaves out results with no applicable case for it, and the page says how many. A
+result left out is neither a fail nor a zero. The `Selected task outcome` sort groups results by suite
+and then by outcome.
+
+Context window, quantization, and engine filters use groups read from self-reported values. A value
+that is missing, conflicting, or not recognized goes in the unknown group, and the exact text stays in
+the row. The configured context window is the window the contributor reports configuring, not the
+model's declared limit. Quantization is a nominal label: mixed-precision formats average more bits
+than their name says, and a label that names several widths, such as `4-6 bit`, is unknown.
+
+With one filter value selected, the page shows how many it has of the 25 clean entries and the 5
+registered model families needed. A family counts only when the exact model source is in the reviewed family
+registry. Because anyone can claim a source label, reaching both numbers is only a label. It creates
+no page; a maintainer decides that.
+
 ## Common classifications
 
 | Classification | Meaning | Next question |

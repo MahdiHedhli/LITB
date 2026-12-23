@@ -82,42 +82,121 @@
         </div>
 
         <form class="filters" id="leaderboard-filters" aria-label="Filter loaded leaderboard results">
-          <div class="field field-search">
-            <label for="model-search">Find a loaded model</label>
-            <input id="model-search" name="model" type="search" autocomplete="off" placeholder="Model name or source">
+          <div class="filter-grid">
+            <div class="field field-search">
+              <label for="model-search">Find a loaded model</label>
+              <input id="model-search" name="model" type="search" autocomplete="off" placeholder="Model name or source">
+            </div>
+            <div class="field">
+              <label id="hardware-filter-label" for="hardware-filter">Loaded hardware</label>
+              <select id="hardware-filter" name="hardware">
+                <option value="all">All hardware</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="validity-filter">Validity</label>
+              <select id="validity-filter" name="validity">
+                <option value="clean" selected>Clean only</option>
+                <option value="all">All reported states</option>
+                <option value="nonquiescent">Nonquiescent</option>
+                <option value="degraded_midrun">Degraded mid-run</option>
+                <option value="legacy_unreported">Legacy: not reported</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="period-filter">Measurement month</label>
+              <input id="period-filter" name="period" type="month">
+            </div>
+            <div class="field">
+              <label for="sort-results">Sort loaded results by</label>
+              <select id="sort-results" name="sort">
+                <option value="semantic">Semantic score</option>
+                <option value="format">Format score</option>
+                <option value="throughput">Throughput</option>
+                <option value="latency">Lowest latency</option>
+                <option value="context">Declared context</option>
+                <option value="recency">Most recent month</option>
+                <option value="task" disabled hidden>Selected task outcome</option>
+              </select>
+            </div>
           </div>
-          <div class="field">
-            <label for="hardware-filter">Loaded hardware</label>
-            <select id="hardware-filter" name="hardware">
-              <option value="all">All hardware</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="validity-filter">Validity</label>
-            <select id="validity-filter" name="validity">
-              <option value="clean" selected>Clean only</option>
-              <option value="all">All reported states</option>
-              <option value="nonquiescent">Nonquiescent</option>
-              <option value="degraded_midrun">Degraded mid-run</option>
-              <option value="legacy_unreported">Legacy: not reported</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="period-filter">Measurement month</label>
-            <input id="period-filter" name="period" type="month">
-          </div>
-          <div class="field">
-            <label for="sort-results">Sort loaded results by</label>
-            <select id="sort-results" name="sort">
-              <option value="semantic">Semantic score</option>
-              <option value="format">Format score</option>
-              <option value="throughput">Throughput</option>
-              <option value="latency">Lowest latency</option>
-              <option value="context">Declared context</option>
-              <option value="recency">Most recent month</option>
-            </select>
-          </div>
+          <fieldset class="task-view-filters" id="task-view-filters" hidden>
+            <legend>Task and run conditions</legend>
+            <div class="task-view-grid">
+              <div class="field">
+                <label for="task-filter">Task</label>
+                <select id="task-filter" name="task">
+                  <option value="all">All tasks</option>
+                  <option value="structured_output">Structured output</option>
+                  <option value="coding">Coding</option>
+                  <option value="agent_tool_use">Agent and tool use</option>
+                  <option value="cyber_triage">Cyber triage</option>
+                  <option value="safety_boundary">Safety boundary</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="modality-filter">Modality</label>
+                <select id="modality-filter" name="modality">
+                  <option value="all">All modalities</option>
+                  <option value="text">Text</option>
+                  <option value="vision">Vision (image input)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="context-filter">Configured context window</label>
+                <select id="context-filter" name="context">
+                  <option value="all">All windows</option>
+                  <option value="at_most_8k">Up to 8K tokens</option>
+                  <option value="over_8k_to_32k">Over 8K to 32K tokens</option>
+                  <option value="over_32k_to_128k">Over 32K to 128K tokens</option>
+                  <option value="over_128k_to_256k">Over 128K to 256K tokens</option>
+                  <option value="over_256k">Over 256K tokens</option>
+                  <option value="unknown">Window not reported</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="quantization-filter">Nominal quantization</label>
+                <select id="quantization-filter" name="quantization">
+                  <option value="all">All bit widths</option>
+                  <option value="2_bit_or_lower">2-bit or lower</option>
+                  <option value="3_bit">3-bit</option>
+                  <option value="4_bit">4-bit</option>
+                  <option value="5_bit">5-bit</option>
+                  <option value="6_bit">6-bit</option>
+                  <option value="8_bit">8-bit</option>
+                  <option value="16_bit_or_higher">16-bit or higher</option>
+                  <option value="unknown">Unknown or not recognized</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="engine-filter">Runtime engine</label>
+                <select id="engine-filter" name="engine">
+                  <option value="all">All engines</option>
+                  <option value="llama_cpp">llama.cpp</option>
+                  <option value="mlx">MLX</option>
+                  <option value="unknown">Unknown or not recognized</option>
+                </select>
+              </div>
+            </div>
+            <p class="task-view-note">
+              Task cells show what happened on each case. They are not scores and carry no rank.
+              “Tag from registry” marks schema 1.0 results, whose task comes from the suite
+              definition. Configured context window means the window the contributor reports
+              configuring, not the model’s declared limit; the suite does not test context length.
+              Context window, quantization, and engine are sorted into groups from self-reported
+              values and may be unknown; the exact text stays in each row. Facet totals cover all
+              published configurations, while the table and its filters cover loaded results.
+            </p>
+          </fieldset>
         </form>
+
+        <p class="task-view-status" id="task-view-status" role="status" aria-live="polite" hidden></p>
+        <button
+          class="button button-secondary show-all-validity"
+          id="show-all-validity"
+          type="button"
+          hidden
+        >Show all reported states</button>
 
         <div class="status-panel" id="leaderboard-status" role="status" aria-live="polite" hidden></div>
 
@@ -132,7 +211,8 @@
           <table>
             <caption class="visually-hidden">
               Identifier-minimized LITB standard-profile results. Quality ranks do not
-              change when the table is sorted.
+              change when the table is sorted. Task columns, when shown, state outcomes per case
+              and are not scores.
             </caption>
             <thead>
               <tr>
@@ -143,6 +223,26 @@
                 <th scope="col">As of</th>
                 <th scope="col">Evidence</th>
                 <th scope="col">Hardware</th>
+                <th scope="col" class="task-column" hidden>
+                  <span class="metric-label">Structured output</span>
+                  <span class="metric-unit">outcome, not a score</span>
+                </th>
+                <th scope="col" class="task-column" hidden>
+                  <span class="metric-label">Coding</span>
+                  <span class="metric-unit">outcome, not a score</span>
+                </th>
+                <th scope="col" class="task-column" hidden>
+                  <span class="metric-label">Agent and tool use</span>
+                  <span class="metric-unit">outcome, not a score</span>
+                </th>
+                <th scope="col" class="task-column" hidden>
+                  <span class="metric-label">Cyber triage</span>
+                  <span class="metric-unit">outcome, not a score</span>
+                </th>
+                <th scope="col" class="task-column" hidden>
+                  <span class="metric-label">Safety boundary</span>
+                  <span class="metric-unit">outcome, not a score</span>
+                </th>
                 <th scope="col">
                   <span class="metric-label">Semantic</span>
                   <span class="metric-unit">passes + 95% Wilson</span>

@@ -275,7 +275,14 @@ credential, environment content, contributor, hostname, account, network data, d
 raw prompt, completion, reasoning, tool argument, or per-case performance trace.
 
 Every case also records its registry-defined task capability and modality. All five current cases are
-text; these tags are validation seams and do not create a capability score or view.
+text. The site uses these tags to show each case's outcome in a task column. They create no capability
+score or rank.
+
+The site also groups your result by configured context window, precision label, runtime backend, and
+hardware category. Report the exact values; do not reword them to reach a group. A value the site does
+not recognize goes in the unknown group and does not affect acceptance. The model-family registry used for
+graduation counts is code: it changes only in a separate reviewed pull request, never in a benchmark
+submission.
 
 You can select the file on the
 [Pages site](https://mahdihedhli.github.io/LITB/#submit) to parse its strict public

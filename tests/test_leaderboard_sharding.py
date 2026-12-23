@@ -208,6 +208,7 @@ class LeaderboardShardTransportTests(unittest.TestCase):
         index = self._assert_index(first / "leaderboard.json")
         expected_names = {
             "leaderboard.json",
+            "task-matrix.json",
             *{
                 f"leaderboard-{ordinal:06d}.json"
                 for ordinal in range(1, int(index["shard_count"]) + 1)

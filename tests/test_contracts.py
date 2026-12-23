@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from unittest import mock
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONTRACTS = PROJECT_ROOT / "specs" / "002-anonymized-leaderboard" / "contracts"
 RUNNER_CONTRACTS = PROJECT_ROOT / "specs" / "001-local-inference-testbench" / "contracts"
+MATRIX_CONTRACTS = PROJECT_ROOT / "specs" / "007-task-dimension-leaderboard" / "contracts"
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 sys.path.insert(0, str(PROJECT_ROOT / "tests"))
 
@@ -29,6 +31,10 @@ from local_inference_test_bench.suites import (  # noqa: E402
     PUBLIC_SUITE_REGISTRY,
     SuiteCase,
 )
+from local_inference_test_bench.task_matrix import (  # noqa: E402
+    build_task_matrix,
+    render_task_matrix_bytes,
+)
 from schema_validator import LocalSchemaValidator, SchemaValidationError  # noqa: E402
 from test_models import valid_manifest_data  # noqa: E402
 from test_submissions import (  # noqa: E402
@@ -44,6 +50,7 @@ class PublishedContractTests(unittest.TestCase):
     def setUp(self) -> None:
         self.validator = LocalSchemaValidator(CONTRACTS)
         self.runner_validator = LocalSchemaValidator(RUNNER_CONTRACTS)
+        self.matrix_validator = LocalSchemaValidator(MATRIX_CONTRACTS)
 
     def test_reasoning_effort_matches_manifest_and_run_record_schemas(self) -> None:
         manifest = valid_manifest_data()
@@ -456,6 +463,75 @@ class PublishedContractTests(unittest.TestCase):
             "shard_count": 2,
         }
         self.validator.validate(schema_only_upper_bound, "leaderboard-index.schema.json")
+
+    def published_task_matrix(self) -> dict:
+        with tempfile.TemporaryDirectory() as temporary:
+            submissions = Path(temporary) / "submissions"
+            shutil.copytree(PROJECT_ROOT / "site" / "data" / "submissions", submissions)
+            matrix = build_task_matrix(build_leaderboard(submissions), submissions)
+        if matrix is None:
+            self.skipTest("the accepted corpus has no schema 1.1 projection")
+        return json.loads(render_task_matrix_bytes(matrix))
+
+    def test_task_matrix_matches_its_published_schema(self) -> None:
+        self.matrix_validator.validate(
+            self.published_task_matrix(), "task-matrix.schema.json"
+        )
+
+    def test_every_registered_suite_fits_the_task_matrix_contract(self) -> None:
+        # Outside the contract's bounds a new suite would fail every Pages build.
+        matrix = self.published_task_matrix()
+        for (profile, suite_version), cases in PUBLIC_SUITE_REGISTRY.items():
+            with self.subTest(profile=profile, suite_version=suite_version):
+                matrix["suites"] = [
+                    {
+                        "profile": profile,
+                        "suite_version": suite_version,
+                        "cases": [
+                            {
+                                "case_id": case.case_id,
+                                "capability": case.capability,
+                                "modality": case.modality,
+                            }
+                            for case in cases
+                        ],
+                    }
+                ]
+                self.matrix_validator.validate(matrix, "task-matrix.schema.json")
+
+    def test_task_matrix_contract_rejects_unknown_fields_and_values(self) -> None:
+        def add_top_level_key(matrix: dict) -> None:
+            matrix["note"] = "synthetic"
+
+        def add_row_key(matrix: dict) -> None:
+            matrix["rows"][0]["model"] = "synthetic"
+
+        def unscored_outcome(matrix: dict) -> None:
+            matrix["rows"][0]["outcomes"][0] = "not_scored"
+
+        def unlisted_bucket(matrix: dict) -> None:
+            matrix["rows"][0]["dimensions"]["quantization"] = "7_bit"
+
+        def missing_facet(matrix: dict) -> None:
+            matrix["facets"].pop()
+
+        def non_hex_identifier(matrix: dict) -> None:
+            matrix["rows"][0]["submission_id"] = "z" * 64
+
+        original = self.published_task_matrix()
+        for edit in (
+            add_top_level_key,
+            add_row_key,
+            unscored_outcome,
+            unlisted_bucket,
+            missing_facet,
+            non_hex_identifier,
+        ):
+            with self.subTest(edit=edit.__name__):
+                matrix = copy.deepcopy(original)
+                edit(matrix)
+                with self.assertRaises(SchemaValidationError):
+                    self.matrix_validator.validate(matrix, "task-matrix.schema.json")
 
 
 if __name__ == "__main__":
