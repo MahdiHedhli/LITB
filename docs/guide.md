@@ -191,6 +191,17 @@ from another compatible sampler remains valid for two-step `prepare-submission`;
 is deliberately nonquiescent and is never a clean-run template. The binding ID is validation-only
 and absent from public JSON.
 
+On Apple-silicon macOS you can use the optional
+[reference sampler](adapters.md#reference-macos-measurement-sampler) instead of writing one:
+
+```sh
+mkdir -p .local/bin
+install -m 0700 adapters/macos/litb_macos_sampler.py .local/bin/measurement-sampler
+.local/bin/measurement-sampler --self-check
+```
+
+It needs the local configuration described there, and its on-device confirmation is still pending.
+
 ### Optional execution-failure issue draft
 
 Interactive `litb run` commands default to `--failure-report ask`. If a closed runtime, transport,

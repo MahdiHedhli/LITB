@@ -125,6 +125,14 @@ fails this single-command option closed and retains the two-step exact-bound
 sidecar path. A sampler failure after a completed run leaves the private report but blocks candidate
 creation. The CLI never fills a missing sample or derives clean from run validity.
 
+The optional reference macOS sampler keeps two kinds of local file under
+`$HOME/.config/litb/macos-sampler/`, outside the repository and owner-only: a configuration that
+names a loopback runtime URL and runtime model identifiers, and one state file per run that holds
+the run ID, public model IDs, boot time, a timestamp, and swap counters until the post call removes
+it. Neither is published, and its response contains categories only. Its `--self-check` prints raw
+readings and runtime identifiers to your terminal; do not paste that output into an issue or pull
+request. The sampler reads no credential and sends one unauthenticated listing request to loopback.
+
 ## Leaderboard submission boundary
 
 The leaderboard exporter accepts only a fully execution-valid report from the public suite registry.

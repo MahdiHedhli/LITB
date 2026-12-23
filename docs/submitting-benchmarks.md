@@ -155,6 +155,11 @@ is never uploaded. The top-level source binding is used only for local validatio
 with the report's run ID from every public candidate. The normative shape is
 [`measurement-evidence.schema.json`](../specs/002-anonymized-leaderboard/contracts/measurement-evidence.schema.json).
 
+Each category means that the sampler's own threshold was crossed. The project does not prescribe the
+numbers, and the public record does not name the sampler. An optional
+[reference sampler for Apple-silicon macOS](adapters.md#reference-macos-measurement-sampler)
+publishes its thresholds; see [what a category means](interpreting-results.md#what-a-measurement-category-means).
+
 ### Single-command sampler adapter
 
 `--measurement-sampler` names one explicitly trusted local POSIX executable, not a shell command or
