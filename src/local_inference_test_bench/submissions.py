@@ -244,8 +244,8 @@ CONFIG_KEY_DIMENSIONS = {
     ),
 }
 
-# This policy is intentionally not consumed yet. It fixes the graduation rule
-# before enough data exists to justify a dedicated faceted view.
+# task_matrix.py reads this policy to label a facet as eligible. Eligibility is a
+# label only: a dedicated page remains a maintainer decision.
 FACET_GRADUATION_POLICY = {
     "version": "1.0",
     "minimum_entries": 25,

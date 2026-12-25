@@ -405,9 +405,6 @@ h3 {
 }
 
 .filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.9rem;
   margin: 1.25rem 0;
   padding: 1rem;
   border: 0.0625rem solid var(--line);
@@ -415,6 +412,14 @@ h3 {
     linear-gradient(90deg, rgb(99 243 255 / 0.045), transparent),
     var(--surface-subtle);
   clip-path: polygon(0 0, calc(100% - 0.6rem) 0, 100% 0.6rem, 100% 100%, 0 100%);
+}
+
+/* The task view sits outside this grid: a full-width item inside it would keep
+   auto-fit from collapsing empty columns on wide screens. */
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.9rem;
 }
 
 .field {
@@ -451,6 +456,67 @@ input::placeholder {
 input:hover,
 select:hover {
   border-color: var(--cyan);
+}
+
+/* Fieldsets default to min-content width, which would push narrow pages sideways. */
+.task-view-filters {
+  min-width: 0;
+  margin: 1.25rem 0 0;
+  padding: 0.9rem 0 0;
+  border: 0;
+  border-top: 0.0625rem solid var(--line);
+}
+
+.task-view-filters legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 0.7rem;
+  padding: 0;
+  color: var(--amber);
+  font-family: var(--font-interface);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+}
+
+.task-view-grid {
+  display: grid;
+  clear: both;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: 0.9rem;
+}
+
+.task-view-grid .field {
+  min-width: 0;
+}
+
+.task-view-note {
+  max-width: 62rem;
+  margin: 0.9rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.task-view-status {
+  margin: 0 0 0.9rem;
+  padding: 0.7rem 0.85rem;
+  border-left: 0.2rem solid var(--cyan-deep);
+  color: var(--ink);
+  background: var(--surface-subtle);
+  font-size: 0.88rem;
+}
+
+.task-view-line {
+  display: block;
+}
+
+.task-view-line + .task-view-line {
+  margin-top: 0.25rem;
+}
+
+.show-all-validity {
+  margin-bottom: 1rem;
 }
 
 .table-shell {
@@ -602,6 +668,49 @@ tbody td:first-child {
 .hardware-details dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.has-task-columns table {
+  min-width: 136rem;
+}
+
+/* Positioned so hidden screen-reader text stays inside the scrolling table shell. */
+.task-cell {
+  position: relative;
+  min-width: 8rem;
+}
+
+.task-outcome {
+  display: block;
+  padding-left: 0.5rem;
+  border-left: 0.2rem solid var(--line-bright);
+  font-weight: 760;
+}
+
+.task-outcome-pass {
+  border-left-color: var(--cyan);
+}
+
+.task-outcome-semantic_only,
+.task-outcome-format_only {
+  border-left-color: var(--amber);
+}
+
+.task-outcome-fail {
+  border-left-color: var(--danger);
+}
+
+.task-outcome-not_applicable {
+  border-left-style: dotted;
+  color: var(--muted);
+}
+
+th.task-selected {
+  color: var(--amber);
+}
+
+td.task-selected {
+  background: var(--cyan-soft);
 }
 
 .status-panel {
@@ -861,7 +970,7 @@ footer p {
     justify-self: start;
   }
 
-  .filters,
+  .filter-grid,
   .submission-preview,
   .submission-actions {
     grid-template-columns: 1fr;
@@ -929,5 +1038,10 @@ footer p {
   .submit-panel,
   .submission-tool {
     clip-path: none;
+  }
+
+  th.task-selected,
+  td.task-selected {
+    border-inline: 0.125rem solid Highlight;
   }
 }

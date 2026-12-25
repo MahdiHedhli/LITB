@@ -29,6 +29,12 @@ The public taxonomy separates tasks from dimensions:
 - **Dimensions** say under what conditions it is measured: modality, context length, quantization,
   runtime, and hardware.
 
+The site groups dimensions into closed, versioned ranges read from the self-reported record. Context
+length means the configured context window: the window the contributor reports configuring, not the
+model's declared limit. The standard suite does not test context length. Quantization is the nominal
+bit width parsed from the precision label. A missing, conflicting, mixed (`4-6 bit`), or unrecognized
+value is `unknown` and is never inferred from another field.
+
 Modality crosses the task axis; it is not another capability. A future vision agent case would still
 be `agent_tool_use`. Every current case is text. Image and video generation remain outside this
 project because they require a different runtime and similarity or preference scoring.
@@ -93,9 +99,10 @@ The model may emit a tool-call object, but the harness never executes it.
 The standard suite's five binary cases are a compatibility floor and screen, not a statistically
 discriminating ranking instrument. A perfect five-of-five result still carries wide uncertainty.
 Resolution should come from expanding a reviewed suite, not from printing extra decimal places or
-inventing capability scores from roughly one case per task. The suite registry therefore records
-capability and modality now, while the site deliberately exposes no capability-specific score,
-column, view, or page.
+inventing capability scores from roughly one case per task. The site therefore shows the task and
+modality recorded in the suite registry as categorical outcomes: a task column says `Pass`,
+`Semantic only`, `Format only`, or `Fail` for the case that ran. It gives no per-task score,
+percentage, interval, rank, or page, and never adds counts from different suites together.
 
 The public board renders each representative result as `passes/scored` plus a 95% Wilson interval.
 Lower bounds are rounded down and upper bounds up to whole percentages, so five passes in five cases

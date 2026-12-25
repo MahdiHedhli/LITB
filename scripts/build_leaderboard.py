@@ -25,6 +25,10 @@ from local_inference_test_bench.submissions import (  # noqa: E402
     write_leaderboard,
     write_leaderboard_bundle,
 )
+from local_inference_test_bench.task_matrix import (  # noqa: E402
+    build_task_matrix,
+    write_task_matrix,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -153,6 +157,9 @@ def main() -> int:
             )
             return 0
         if args.bundle_output_dir is not None:
+            # Derive the matrix before anything is written so that a matrix error
+            # leaves no partial bundle behind.
+            matrix = build_task_matrix(leaderboard, args.submissions_dir)
             _index, shards = write_leaderboard_bundle(
                 leaderboard,
                 args.bundle_output_dir,
@@ -164,6 +171,15 @@ def main() -> int:
                 f"across {len(shards)} "
                 f"{'shard' if len(shards) == 1 else 'shards'}"
             )
+            if matrix is None:
+                print("task matrix omitted: no schema 1.1 entries to describe")
+            elif write_task_matrix(matrix, args.bundle_output_dir) is None:
+                print("task matrix omitted: it exceeds the site data file limit")
+            else:
+                row_count = len(matrix["rows"])
+                print(
+                    f"task matrix built: {row_count} {'row' if row_count == 1 else 'rows'}"
+                )
             return 0
         write_leaderboard(build_persisted_leaderboard(leaderboard), args.output)
         print(
