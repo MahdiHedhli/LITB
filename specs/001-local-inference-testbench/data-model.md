@@ -378,6 +378,11 @@ determinism is copied only when supplied and valid.
 category; `degraded_midrun` means the post sample introduced a new hard category. These values are
 comparable self-reported evidence, not externally verified truth.
 
+Hard thresholds are defined by the selected sampler, not by this data model, and the public record
+does not identify them. The optional macOS reference sampler specified in
+[feature 006](../006-swap-activity-gate/spec.md) derives `swap` from swap traffic; another sampler
+may use a different quantity. Accepted records are never relabelled when a sampler changes.
+
 ## Value object: Facet and configuration seams
 
 The only shipped facet is `all-cases-text`: all capabilities, text modality, and no dimension

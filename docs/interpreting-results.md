@@ -26,6 +26,19 @@ Schema `1.1` rows display their UTC month as “as of” and can be filtered or 
 is deliberately coarse: it helps identify aging runtime evidence without publishing an event time.
 On a paginated board, controls describe loaded rows until all pages have been fetched.
 
+### What a measurement category means
+
+A category such as `swap` or `thermal` records that a threshold defined by the submitter's sampler
+was crossed. The public record identifies neither the sampler nor its numbers, so the same name can
+stand for different measurements in different records.
+
+The optional [reference macOS sampler](adapters.md#reference-macos-measurement-sampler) reports
+`swap` when pages actually moved to or from swap storage beyond a published allowance. Another
+sampler may report `swap` because of how much swap was in use, even if nothing moved. The record does
+not say which, so do not compare `swap` flags as one physical quantity.
+
+Accepted records are append-only. They are not relabelled or re-derived when a sampler changes.
+
 ## Configuration cells and rank bands
 
 The board projects one cell for each exact facet/profile/suite/configuration key. If several accepted

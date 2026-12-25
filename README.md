@@ -77,6 +77,9 @@ the run. It requires the adapter to echo the exact run/model/phase binding, exec
 approved-byte snapshot, then retains the closed result owner-only at
 `.local/measurement-evidence.json`. Raw readings and free text are never accepted.
 
+An optional [reference sampler for Apple-silicon macOS](docs/adapters.md#reference-macos-measurement-sampler)
+is included; its on-device confirmation is still pending.
+
 For two-step preparation, a compatible sampler may instead produce the ignored owner-only sidecar
 directly. Its `source_run_id` must equal the report's exact `run_id`, and it must contain one unique
 evidence row for every exported model. Select a subset with `--submission-model` during a run or
